@@ -39,7 +39,7 @@
       <div class="form-section-title"><i class="bi bi-plus-circle me-2"></i>Registrar dízimo</div>
       <form method="POST" id="formDizimo">
         <div class="mb-3">
-          <label class="form-label">Dízimo bruto (R$)</label>
+          <label class="form-label">{% if comp and comp.categoria == 'auxiliar' %}Ajuda recebida no mês (R$)<small class="d-block text-muted fw-normal">pastor auxiliar: a ajuda já vem dizimada pela congregação{% if comp.principal %} de {{ comp.principal }}{% endif %}; aqui se calcula só o Betel 4%</small>{% else %}Dízimo bruto (R$){% endif %}</label>
           <div class="input-group">
             <span class="input-group-text">R$</span>
             <input type="text" name="dizimo_bruto" id="dizimoBruto" data-reais class="form-control" placeholder="0,00" required inputmode="decimal"/>
@@ -166,12 +166,13 @@
       const b = ler(el('dizimoBruto').value);
       // 2027 em diante: % fixo do ano da carta (10% DD + o resto Nivelação), até o teto do mês
       const base = comp.pct_nacional ? Math.min(b, teto) : b;
-      const vdd = r2(base * dd), vniv = comp.pct_nacional ? r2(base * comp.pct_nacional / 100) - r2(base * dd) : (comp.nivelacao ? r2(b * niv) : 0);
+      const aux = comp.categoria === 'auxiliar';
+      const vdd = aux ? 0 : r2(base * dd), vniv = aux ? 0 : comp.pct_nacional ? r2(base * comp.pct_nacional / 100) - r2(base * dd) : (comp.nivelacao ? r2(b * niv) : 0);
       const exc = comp.pct_nacional ? r2(b - base) : 0;   // excedente acima do teto: 50% Nacional, 20% caixa, 30% pastor
       const baseBetel = comp.pct_nacional ? r2(base - vdd - vniv + exc - r2(exc * 0.5) - r2(exc * 0.2)) : r2(b - vdd - vniv);
       const vbet = comp.betel ? r2(baseBetel * betel) : 0;
       const baseFL = r2(baseBetel - vbet);
-      const vfl = r2(baseFL * comp.fundo_local_pct / 100) + (exc ? r2(exc * 0.2) : 0);
+      const vfl = aux ? 0 : r2(baseFL * comp.fundo_local_pct / 100) + (exc ? r2(exc * 0.2) : 0);
       put('bDD', b); put('bNiv', b); put('bBetel', baseBetel); put('bFL', baseFL);
       put('pvDD', vdd); put('pvNiv', vniv); put('pvBetel', vbet); put('pvFL', vfl);
       put('pvLiq', r2(baseFL - (vfl - (exc ? r2(exc * 0.2) : 0))));

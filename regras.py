@@ -26,7 +26,15 @@ CATEGORIAS = {
     'formacao': 'Em formação',
     'projecao': 'Em projeção',
     'nova': 'Congregação nova',
+    'auxiliar': 'Pastor auxiliar',
 }
+
+
+def compromisso_auxiliar(principal_nome=''):
+    """Pastor auxiliar: depende da mesma entrada da congregação; os envios dela (Dízimo dos Dízimos, Nivelação, ofertas)
+    saem pelo pastor titular. A ajuda que ele recebe já vem liquidada: envia só Betel 4% da ajuda e os dízimos de entradas extras."""
+    return {'categoria': 'auxiliar', 'nivelacao': False, 'fundo_local_pct': 0, 'betel': True, 'pct_nacional': None,
+            'media': 0.0, 'meses': 0, 'principal': principal_nome}
 
 # Valores iniciais das regras (chave, valor, início da vigência).
 # Mudanças futuras entram como nova vigência, sem apagar as antigas.
@@ -179,6 +187,13 @@ def pct_escada(media, sm, reg, nivelacao_hoje, meses=1):
 
 def liquidar_dizimo(bruto, comp, reg):
     """Divide o dízimo bruto do mês conforme os compromissos do ano. Contas em Decimal, centavo a centavo."""
+    if comp.get('categoria') == 'auxiliar':
+        # o valor lançado é a ajuda recebida, já dizimada pela congregação: só o Betel 4%
+        b = centavos(bruto)
+        betel = centavos(b * D(reg['pct_betel']))
+        return {k: float(v) for k, v in {'bruto': b, 'dd': 0, 'niv': 0, 'base_betel': b, 'betel': betel, 'base_fl': b - betel,
+                                          'fundo_local': 0, 'liquido': b - betel, 'exc_nacional': 0, 'exc_caixa': 0,
+                                          'excedente': 0, 'teto': 0, 'nac': betel}.items()}
     if comp.get('pct_nacional'):
         return liquidar_pct_fixo(bruto, comp, reg)
     b = centavos(bruto)
@@ -296,7 +311,7 @@ def fechar_mes(bruto, comp, envios, reg, mes=None):
 
     avisos = []
     falta = []
-    if not valores.get('dia_missionario'):
+    if not valores.get('dia_missionario') and comp['categoria'] != 'auxiliar':
         falta.append('oferta missionária')
     if comp['categoria'] == 'formada':
         if not valores.get('raios'):
@@ -310,7 +325,7 @@ def fechar_mes(bruto, comp, envios, reg, mes=None):
     if minimo and (mes is None or mes == mes_inv) and valores.get('investimento', 0) < minimo:
         valor_txt = f'{minimo:,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.')
         avisos.append(f"Fundo de investimento abaixo do mínimo de R$ {valor_txt} (obrigatório, com tolerância).")
-    if bruto <= 0:
+    if bruto <= 0 and comp['categoria'] != 'auxiliar':
         avisos.append('Nenhum dízimo lançado neste mês.')
     media = comp.get('media') or 0
     if media > 0 and bruto > 2 * media:
@@ -348,6 +363,14 @@ def janela_carta(ano):
 def texto_carta(nome_cong, ano, c):
     from_txt = ('Conforme o disposto no Regulamento Interno (Art. 12, §§ 32 a 35, e Art. 13)')
     brl = lambda v: ('R$ ' + f'{v:,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.'))
+    if c['categoria'] == 'auxiliar':
+        p1 = (f"{from_txt}, o pastor de {nome_cong} atua como PASTOR AUXILIAR"
+              + (f" da congregação de {c['principal']}" if c.get('principal') else '') +
+              ", que depende da mesma entrada de dízimos. Os envios da congregação (Dízimo dos Dízimos, Nivelação e ofertas) são "
+              "feitos pelo pastor titular, e a ajuda que o pastor auxiliar recebe já vem liquidada.")
+        p2 = ("Por isso, o pastor auxiliar envia à Tesouraria apenas 4% da ajuda recebida para a Associação de Pastores Betel e "
+              "os dízimos de suas entradas extras (pessoais), até o dia 5 de cada mês.")
+        return p1, p2
     if c['categoria'] == 'nova':
         p1 = (f"{from_txt}, a congregação de {nome_cong} inicia suas atividades em {ano} sem histórico de entradas. "
               f"Ela começa do zero, sem aporte ao fundo local neste primeiro ano, e sua categoria será definida "
@@ -376,6 +399,10 @@ def texto_carta(nome_cong, ano, c):
 
 
 def lista_compromissos(c):
+    if c['categoria'] == 'auxiliar':
+        return [('Associação de Pastores Betel', '4% da ajuda recebida'),
+                ('Dízimos de entradas extras (pessoais)', '10%'),
+                ('Dízimo dos Dízimos, Nivelação e ofertas', 'Pelo pastor titular' + (f" de {c['principal']}" if c.get('principal') else ''))]
     L = [('Dízimo dos Dízimos à Tesouraria Nacional', '10%')]
     if c.get('pct_nacional'):
         fmt = lambda x: f'{x:.1f}'.replace('.', ',') + '%'

@@ -46,7 +46,7 @@
       <tbody>
         {% for l in linhas %}{% set p = l.proposta %}{% set a = l.atual %}
         <tr>
-          <td class="fw-semibold">{{ l.c['nome'] }}</td>
+          <td class="fw-semibold">{{ l.c['nome'] }}{% if p.categoria == 'auxiliar' %}<span class="d-block small fw-normal text-muted">pastor auxiliar de {{ p.principal }}</span>{% endif %}</td>
           <td class="text-end small">{{ p.media | brl }}<span class="d-block text-muted">{{ p.meses }} meses{% if p.fonte == 'planilha' %} · planilha{% endif %}</span></td>
           <td class="small">
             <b>{{ CATEGORIAS_CONG[p.categoria] }}</b>{% if p.pct_nacional %} · <b>Nacional {{ ('%.1f' % p.pct_nacional)|replace('.', ',') }}%</b>{% if p.travada %} <span class="text-warning-emphasis" title="A escada pura daria {{ ('%.2f' % p.pct_escada_puro)|replace('.', ',') }}%">(trava)</span>{% endif %}{% endif %} · fundo local {{ p.fundo_local_pct }}%
@@ -71,6 +71,12 @@
                   <div class="modal-body">
                     <input type="hidden" name="ano" value="{{ ano }}"/><input type="hidden" name="acao" value="manual"/><input type="hidden" name="cong_id" value="{{ l.c['id'] }}"/>
                     {% set base = a or p %}
+                    <label class="form-label small">É a congregação de um pastor auxiliar?</label>
+                    <select name="vinculo" class="form-select form-select-sm mb-1">
+                      <option value="">Não: congregação com entrada própria</option>
+                      {% for o in linhas if o.c['id'] != l.c['id'] %}<option value="{{ o.c['id'] }}" {% if l.c['vinculo_id'] == o.c['id'] %}selected{% endif %}>Sim, auxiliar de {{ o.c['nome'] }}</option>{% endfor %}
+                    </select>
+                    <div class="form-text mb-2">O auxiliar depende da mesma entrada: os envios saem pelo pastor titular. Ele envia só Betel 4% da ajuda e os dízimos de entradas extras. Com "Sim", os campos abaixo não se usam.</div>
                     <label class="form-label small">Categoria</label>
                     <select name="categoria" class="form-select form-select-sm mb-2">
                       {% for k, v in CATEGORIAS_CONG.items() %}<option value="{{ k }}" {% if base['categoria'] == k %}selected{% endif %}>{{ v }}</option>{% endfor %}

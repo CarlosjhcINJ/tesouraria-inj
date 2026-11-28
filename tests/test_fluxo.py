@@ -899,3 +899,25 @@ def test_teto_mensal_e_avisos():
     assert any('dobro da média' in a for a in c['avisos']) and any('teto do pastor' in a for a in c['avisos'])
     n = R.fechar_mes(2255.10, comp, {}, reg, 3)
     assert n['liquidacao']['excedente'] == 0 and not any('dobro' in a for a in n['avisos'])
+
+
+def test_pastor_auxiliar(app):
+    reg = {k: v for k, v, _ in R.REGRAS_PADRAO}
+    comp = R.compromisso_auxiliar('Vila Ramos')
+    l = R.liquidar_dizimo(2000, comp, reg)
+    assert (l['dd'], l['niv'], l['betel'], l['fundo_local'], l['liquido']) == (0, 0, 80.0, 0, 1920.0)
+    assert not R.fechar_mes(2000, comp, {}, reg, 3)['avisos']
+    assert R.lista_compromissos(comp)[0] == ('Associação de Pastores Betel', '4% da ajuda recebida')
+    adm = entrar(app, 'nacional', 'senha-forte-123')
+    with appmod.get_db() as conn:
+        conn.execute("INSERT INTO congregacoes (nome) VALUES ('Vila Ramos 2 aux')")
+        aux = conn.execute("SELECT id FROM congregacoes WHERE nome='Vila Ramos 2 aux'").fetchone()['id']
+        tit = conn.execute("SELECT id FROM congregacoes WHERE id<>? ORDER BY id LIMIT 1", (aux,)).fetchone()['id']
+    adm.post('/nacional/cartas', data={'ano': 2027, 'acao': 'manual', 'cong_id': aux, 'vinculo': tit, 'categoria': 'formada',
+                                       'fundo_local_pct': 1, 'nivelacao': '0', 'betel': '1', 'media': '0', 'meses': 0})
+    with appmod.get_db() as conn:
+        c = conn.execute('SELECT * FROM compromissos WHERE cong_id=? AND ano=2027', (aux,)).fetchone()
+    assert c['categoria'] == 'auxiliar' and c['pct_nacional'] is None
+    html = adm.get(f'/nacional/carta/{aux}/2027').get_data(as_text=True)
+    assert 'PASTOR AUXILIAR' in html and 'Betel' in html
+    assert f'/nacional/escada/{aux}/2027' not in adm.get('/nacional/escada?ano=2027').get_data(as_text=True)

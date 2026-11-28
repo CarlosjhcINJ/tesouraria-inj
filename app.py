@@ -258,6 +258,7 @@ def init_db():
         conn.execute("INSERT INTO config_nacional (key, value) VALUES ('mig_minimos_2026_11', '1')")
 
     # Colunas novas em bancos antigos
+    _add_col(conn, 'congregacoes', 'vinculo_id', 'INTEGER')   # pastor auxiliar: id da congregação do pastor titular
     _add_col(conn, 'dizimos', 'deposito', 'TEXT')   # onde o dízimo entrou: congregacao | dinheiro | pastor
     _add_col(conn, 'compromissos', 'pct_nacional', 'DOUBLE PRECISION' if db.IS_PG else 'REAL')   # escada 2027: % fixo do ano
     _add_col(conn, 'transacoes', 'origem', 'TEXT')
@@ -1654,6 +1655,12 @@ def nivelacao_vigente(conn, cid, ano):
     return None if not r else bool(r['nivelacao'])
 
 
+def principal_de(conn, cid):
+    """Nome da congregação do pastor titular, quando esta é de um pastor auxiliar."""
+    r = conn.execute('SELECT p.nome FROM congregacoes c JOIN congregacoes p ON p.id=c.vinculo_id WHERE c.id=?', (cid,)).fetchone()
+    return r['nome'] if r else ''
+
+
 def compromisso_de(conn, cid, ano):
     c = conn.execute('SELECT * FROM compromissos WHERE cong_id=? AND ano=?', (cid, ano)).fetchone()
     if not c:
@@ -1662,7 +1669,8 @@ def compromisso_de(conn, cid, ano):
             'fundo_local_pct': int(c['fundo_local_pct']), 'betel': bool(c['betel']),
             'confirmado': bool(c['confirmado_em']), 'id': c['id'],
             'pct_nacional': float(c['pct_nacional']) if c['pct_nacional'] else None,
-            'salario_minimo': float(c['salario_minimo'] or 0), 'media': float(c['media'] or 0)}
+            'salario_minimo': float(c['salario_minimo'] or 0), 'media': float(c['media'] or 0),
+            'principal': principal_de(conn, cid)}
 
 
 DEPOSITOS = {'congregacao': 'Conta da congregação', 'dinheiro': 'Dinheiro (depositar na conta da congregação na semana)',
@@ -2002,7 +2010,7 @@ def _carta_ctx(conn, cid, ano):
         return None
     dados = {'categoria': c['categoria'], 'nivelacao': bool(c['nivelacao']), 'fundo_local_pct': c['fundo_local_pct'],
              'betel': bool(c['betel']), 'meses': c['meses'], 'media': c['media'],
-             'pct_nacional': float(c['pct_nacional']) if c['pct_nacional'] else None}
+             'pct_nacional': float(c['pct_nacional']) if c['pct_nacional'] else None, 'principal': principal_de(conn, cid)}
     cong = conn.execute('SELECT nome FROM congregacoes WHERE id=?', (cid,)).fetchone()
     p1, p2 = R.texto_carta(cong['nome'], ano, dados)
     conf = None
@@ -2581,7 +2589,11 @@ def nacional_cartas():
         importada = base_importada(conn, ano)
         nomes = {c['id']: c['nome'] for c in congs}
 
+        vinc = {c['id']: c['vinculo_id'] for c in congs if 'vinculo_id' in c.keys() and c['vinculo_id']}
+
         def proposta(cid):
+            if cid in vinc:
+                return dict(R.compromisso_auxiliar(nomes.get(vinc[cid], '')), fonte='auxiliar')
             vals = []
             for a, m in janela:
                 t = conn.execute('SELECT COALESCE(SUM(dizimo_bruto),0) AS t FROM dizimos WHERE cong_id=? AND ano=? AND mes=?',
@@ -2624,7 +2636,18 @@ def nacional_cartas():
             acao = request.form.get('acao')
             alvos = [int(request.form['cong_id'])] if acao in ('emitir', 'manual') else [c['id'] for c in congs]
             for cid in alvos:
-                if acao == 'manual':
+                if acao == 'manual' and request.form.get('vinculo') is not None:
+                    v = request.form.get('vinculo') or ''
+                    vid = int(v) if v.isdigit() and int(v) != cid and int(v) in nomes else None
+                    conn.execute('UPDATE congregacoes SET vinculo_id=? WHERE id=?', (vid, cid))
+                    if vid:
+                        vinc[cid] = vid
+                    else:
+                        vinc.pop(cid, None)
+                if acao == 'manual' and cid in vinc:
+                    p = R.compromisso_auxiliar(nomes.get(vinc[cid], ''))
+                    obs = 'Pastor auxiliar de ' + nomes.get(vinc[cid], '')
+                elif acao == 'manual':
                     cat = request.form.get('categoria')
                     if cat not in R.CATEGORIAS:
                         abort(400)
@@ -2646,7 +2669,8 @@ def nacional_cartas():
                     obs = request.form.get('observacao', '')[:300] or 'Emitida manualmente'
                 else:
                     p = proposta(cid)
-                    obs = 'Média da planilha (Análise de Rendimento)' if p.get('fonte') == 'planilha' else 'Calculada pelo sistema'
+                    obs = ('Pastor auxiliar de ' + p.get('principal', '')) if p.get('fonte') == 'auxiliar' else \
+                          'Média da planilha (Análise de Rendimento)' if p.get('fonte') == 'planilha' else 'Calculada pelo sistema'
                 antes = conn.execute('SELECT * FROM compromissos WHERE cong_id=? AND ano=?', (cid, ano)).fetchone()
                 if acao == 'todas' and antes:
                     continue
@@ -2674,7 +2698,8 @@ def nacional_cartas():
 
 def _escada_dados(conn, ano):
     """Escada do ano para todas as congregações ativas (só cálculo; não grava nada)."""
-    congs = conn.execute('SELECT * FROM congregacoes WHERE ativo=1 ORDER BY nome').fetchall()
+    congs = [c for c in conn.execute('SELECT * FROM congregacoes WHERE ativo=1 ORDER BY nome').fetchall()
+             if not ('vinculo_id' in c.keys() and c['vinculo_id'])]   # pastores auxiliares não entram na escada
     sm = regras_em(conn, f'{ano - 1}-12-31')['salario_minimo']
     reg_hoje = regras_em(conn, f'{ano - 1}-12-31')
     reg_novo = dict(reg_hoje, **regras_em(conn, f'{ano}-01-01'))

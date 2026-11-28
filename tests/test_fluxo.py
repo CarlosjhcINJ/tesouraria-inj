@@ -887,3 +887,15 @@ def test_teto_acumulado_no_ano():
     assert c['excedente'] == 0
     # sem histórico (cálculo avulso) vale o teto do mês
     assert R.liquidar_dizimo(20000, comp, reg)['excedente'] == 3790.00
+
+
+def test_teto_mensal_e_avisos():
+    reg = {k: v for k, v, _ in R.REGRAS_PADRAO}
+    comp = {'categoria': 'formada', 'nivelacao': True, 'pct_nacional': 11.4, 'fundo_local_pct': 1, 'betel': True,
+            'salario_minimo': 1621, 'media': 2255.10}
+    c = R.fechar_mes(102255.10, comp, {}, reg, 3)
+    l = c['liquidacao']
+    assert l['excedente'] == 86045.10 and l['exc_nacional'] == 43022.55 and l['exc_caixa'] == 17209.02
+    assert any('dobro da média' in a for a in c['avisos']) and any('teto do pastor' in a for a in c['avisos'])
+    n = R.fechar_mes(2255.10, comp, {}, reg, 3)
+    assert n['liquidacao']['excedente'] == 0 and not any('dobro' in a for a in n['avisos'])

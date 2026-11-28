@@ -65,6 +65,8 @@
           <label class="form-label">Data</label>
           <input type="text" name="data_registro" data-data class="form-control" value="{{ now().strftime('%d/%m/%Y') }}" placeholder="dd/mm/aaaa"/>
         </div>
+        <div class="mb-3"><label class="form-label">Onde o dízimo entrou</label>
+          <select name="deposito" class="form-select">{% for k, v in DEPOSITOS.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
         <div class="mb-3">
           <label class="form-label">Observação</label>
           <input type="text" name="obs" class="form-control" placeholder="Opcional"/>
@@ -74,7 +76,7 @@
           <div class="dr-label">Prévia da divisão{% if comp %} · {{ CATEGORIAS_CONG.get(comp.categoria, comp.categoria) }}{% endif %}</div>
           <div class="small mb-2" style="opacity:.75">Em cascata: cada parte sai do que sobrou da anterior.</div>
           <div class="d-flex justify-content-between mt-2"><span>Dízimo dos Dízimos {{ (reg.get('pct_dizimo_dizimos', 0.10) * 100) | round(0) | int }}%<small class="d-block" style="opacity:.7">sobre o bruto <span id="bDD">R$ 0,00</span></small></span><span id="pvDD">R$ 0,00</span></div>
-          <div class="d-flex justify-content-between mt-1"><span>Nivelação {% if comp and comp.nivelacao %}{{ (reg.get('pct_nivelacao', 0.05) * 100) | round(0) | int }}%<small class="d-block" style="opacity:.7">sobre o bruto <span id="bNiv">R$ 0,00</span></small>{% else %}<small class="d-block" style="opacity:.7">não se aplica a esta congregação</small>{% endif %}</span><span id="pvNiv">R$ 0,00</span></div>
+          <div class="d-flex justify-content-between mt-1"><span>Nivelação {% if comp and comp.pct_nacional %}{{ ('%.1f' % (comp.pct_nacional - 10))|replace('.', ',') }}%<small class="d-block" style="opacity:.7">escada {{ ('%.1f' % comp.pct_nacional)|replace('.', ',') }}% do ano · até o teto do mês</small>{% elif comp and comp.nivelacao %}{{ (reg.get('pct_nivelacao', 0.05) * 100) | round(0) | int }}%<small class="d-block" style="opacity:.7">sobre o bruto <span id="bNiv">R$ 0,00</span></small>{% else %}<small class="d-block" style="opacity:.7">não se aplica a esta congregação</small>{% endif %}</span><span id="pvNiv">R$ 0,00</span></div>
           <div class="d-flex justify-content-between mt-1"><span>Betel {% if comp and comp.betel %}{{ (reg.get('pct_betel', 0.04) * 100) | round(0) | int }}%<small class="d-block" style="opacity:.7">sobre <span id="bBetel">R$ 0,00</span> (bruto − dízimos − nivelação)</small>{% else %}<small class="d-block" style="opacity:.7">não se aplica a esta congregação</small>{% endif %}</span><span id="pvBetel">R$ 0,00</span></div>
           <div class="d-flex justify-content-between mt-1"><span>Fundo local {{ comp.fundo_local_pct if comp else 0 }}%<small class="d-block" style="opacity:.7">sobre <span id="bFL">R$ 0,00</span> (o que sobrou depois do Betel)</small></span><span id="pvFL">R$ 0,00</span></div>
           <hr style="border-color:rgba(255,255,255,0.2)"/>
@@ -153,6 +155,7 @@
     const comp = {{ (comp or {'categoria':'nova','nivelacao':false,'fundo_local_pct':0,'betel':false}) | tojson }};
     const dd = {{ reg.get('pct_dizimo_dizimos', 0.10) }}, niv = {{ reg.get('pct_nivelacao', 0.05) }}, betel = {{ reg.get('pct_betel', 0.04) }};
     const r2 = v => Math.round(v * 100) / 100;
+    const teto = (comp.salario_minimo || {{ reg.get('salario_minimo', 1621) }}) * {{ reg.get('escada_lim5', 10) }};
     const brl = v => 'R$ ' + v.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
     const el = id => document.getElementById(id);
     const ler = v => { let t = (v || '').replace(/[^\d.,]/g, '');
@@ -161,14 +164,17 @@
     const put = (id, v) => { const e = el(id); if (e) e.textContent = brl(v); };
     function calcular() {
       const b = ler(el('dizimoBruto').value);
-      const vdd = r2(b * dd), vniv = comp.nivelacao ? r2(b * niv) : 0;
-      const baseBetel = r2(b - vdd - vniv);
+      // 2027 em diante: % fixo do ano da carta (10% DD + o resto Nivelação), até o teto do mês
+      const base = comp.pct_nacional ? Math.min(b, teto) : b;
+      const vdd = r2(base * dd), vniv = comp.pct_nacional ? r2(base * comp.pct_nacional / 100) - r2(base * dd) : (comp.nivelacao ? r2(b * niv) : 0);
+      const exc = comp.pct_nacional ? r2(b - base) : 0;   // excedente acima do teto: 50% Nacional, 20% caixa, 30% pastor
+      const baseBetel = comp.pct_nacional ? r2(base - vdd - vniv + exc - r2(exc * 0.5) - r2(exc * 0.2)) : r2(b - vdd - vniv);
       const vbet = comp.betel ? r2(baseBetel * betel) : 0;
       const baseFL = r2(baseBetel - vbet);
-      const vfl = r2(baseFL * comp.fundo_local_pct / 100);
+      const vfl = r2(baseFL * comp.fundo_local_pct / 100) + (exc ? r2(exc * 0.2) : 0);
       put('bDD', b); put('bNiv', b); put('bBetel', baseBetel); put('bFL', baseFL);
       put('pvDD', vdd); put('pvNiv', vniv); put('pvBetel', vbet); put('pvFL', vfl);
-      put('pvLiq', r2(baseFL - vfl));
+      put('pvLiq', r2(baseFL - (vfl - (exc ? r2(exc * 0.2) : 0))));
     }
     el('dizimoBruto').addEventListener('input', calcular); calcular();
   })();

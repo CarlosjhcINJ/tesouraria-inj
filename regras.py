@@ -44,6 +44,17 @@ REGRAS_PADRAO = [
     ('min_invest_formacao', 300.00, '2026-01-01'),
     ('min_invest_projecao', 200.00, '2026-01-01'),
     ('mes_investimento', 10, '2020-07-31'),
+    # Escada 2027 (modelo de contribuição aprovado em assembleia): só para o cálculo da escada,
+    # não muda o fechamento mensal em uso.
+    ('escada_lim1', 1, '2027-01-01'), ('escada_pct1', 0.10, '2027-01-01'),
+    ('escada_lim2', 2, '2027-01-01'), ('escada_pct2', 0.15, '2027-01-01'),
+    ('escada_lim3', 3, '2027-01-01'), ('escada_pct3', 0.20, '2027-01-01'),
+    ('escada_lim4', 7, '2027-01-01'), ('escada_pct4', 0.30, '2027-01-01'),
+    ('escada_lim5', 10, '2027-01-01'), ('escada_pct5', 0.35, '2027-01-01'),
+    ('excedente_pastor', 0.30, '2027-01-01'),
+    ('excedente_caixa', 0.20, '2027-01-01'),
+    ('excedente_nacional', 0.50, '2027-01-01'),
+    ('escada_trava', 1, '2027-01-01'),
 ]
 
 REGRAS_ROTULOS = {
@@ -58,6 +69,12 @@ REGRAS_ROTULOS = {
     'min_invest_formacao': 'Fundo de investimento mínimo: em formação (R$)',
     'min_invest_projecao': 'Fundo de investimento mínimo: em projeção (R$)',
     'mes_investimento': 'Mês em que se cobra o fundo de investimento (1 a 12)',
+    **{f'escada_lim{i}': f'Escada 2027 — faixa {i}: até N salários mínimos' for i in range(1, 6)},
+    **{f'escada_pct{i}': f'Escada 2027 — faixa {i}: percentual (fração)' for i in range(1, 6)},
+    'excedente_pastor': 'Escada 2027 — acima do teto: parte do pastor (fração)',
+    'excedente_caixa': 'Escada 2027 — acima do teto: caixa da congregação (fração)',
+    'excedente_nacional': 'Escada 2027 — acima do teto: Fundo Nacional de obras novas (fração)',
+    'escada_trava': 'Escada 2027 — trava de transição: 1 = ninguém paga menos que hoje, 0 = sem trava',
 }
 
 # Linhas do Relatório Econômico e os itens de lançamento (livro Envios,
@@ -276,6 +293,119 @@ def lista_compromissos(c):
     if c['betel']:
         L.append(('Associação de Pastores Betel', '4% do líquido'))
     L.append(('Aporte ao fundo local', f"{c['fundo_local_pct']}% da entrada mensal"))
+    L.append(('Oferta missionária', 'Sim'))
+    if c['categoria'] == 'formada':
+        L += [('Oferta Raios de Luz', 'Sim'), ('Oferta Safras para Cristo', 'Sim'),
+              ('Oferta semestral de Dorcas', 'Sim'), ('Oferta semestral de Jovens', 'Sim')]
+    elif c['categoria'] == 'formacao':
+        L.append(('Raios de Luz e Safras para Cristo', 'A critério do pastor'))
+    return L
+
+
+# ---------------------------------------------------------------------------
+# Escada 2027 — modelo de contribuição por faixas de salário mínimo
+# (aprovado em assembleia). Cada % vale só para a parte da entrada dentro da faixa.
+# Até 2 SM o que se arrecada é Dízimo dos Dízimos; acima de 2 SM é Nivelação.
+# Teto do pastor no limite da última faixa; o excedente se divide em pastor / caixa / Fundo Nacional.
+# Estas funções só calculam: o fechamento mensal continua com liquidar_dizimo até a mudança ser ativada.
+# ---------------------------------------------------------------------------
+ESCADA_PADRAO = [(1, 0.10), (2, 0.15), (3, 0.20), (7, 0.30), (10, 0.35)]
+EXCEDENTE_PADRAO = {'pastor': 0.30, 'caixa': 0.20, 'nacional': 0.50}
+LIMITE_DD_SM = 2   # até aqui é Dízimo dos Dízimos; acima, Nivelação
+
+
+def faixas_escada(reg):
+    return [(float(reg.get(f'escada_lim{i}', lim)), float(reg.get(f'escada_pct{i}', pct)))
+            for i, (lim, pct) in enumerate(ESCADA_PADRAO, 1)]
+
+
+def escada(entrada, sm, reg):
+    """Escada aplicada a uma entrada mensal de dízimos. Contas em Decimal, ao centavo."""
+    b = centavos(entrada)
+    smD = D(sm)
+    anterior = Decimal(0)
+    faixas = []
+    dd = niv = Decimal(0)
+    for i, (lim, pct) in enumerate(faixas_escada(reg), 1):
+        topo = smD * D(lim)
+        parte = max(Decimal(0), min(b, topo) - anterior)
+        valor = centavos(parte * D(pct))
+        faixas.append({'n': i, 'de': float(centavos(anterior)), 'ate': float(centavos(topo)), 'lim_sm': lim,
+                       'pct': pct, 'parte': float(centavos(parte)), 'valor': float(valor),
+                       'destino': 'Dízimo dos Dízimos' if lim <= LIMITE_DD_SM else 'Nivelação'})
+        if lim <= LIMITE_DD_SM:
+            dd += valor
+        else:
+            niv += valor
+        anterior = topo
+    teto = anterior
+    excedente = max(Decimal(0), b - teto)
+    exc_nac = centavos(excedente * D(reg.get('excedente_nacional', EXCEDENTE_PADRAO['nacional'])))
+    exc_caixa = centavos(excedente * D(reg.get('excedente_caixa', EXCEDENTE_PADRAO['caixa'])))
+    exc_pastor = excedente - exc_nac - exc_caixa
+    contrib = dd + niv
+    return {'entrada': float(b), 'em_sm': float(b / smD) if sm else 0.0, 'faixas': faixas,
+            'dd': float(dd), 'niv': float(niv), 'escada': float(contrib), 'teto': float(centavos(teto)),
+            'excedente': float(centavos(excedente)), 'exc_nacional': float(exc_nac), 'exc_caixa': float(exc_caixa),
+            'exc_pastor': float(centavos(exc_pastor)),
+            'pct_efetivo': float(contrib / min(b, teto) * 100) if b > 0 else 0.0}
+
+
+def carta_escada(valores_mensais, sm, reg_hoje, reg_novo, nivelacao_hoje=None):
+    """Responsabilidades do ano com a escada, a partir dos dízimos da janela da carta.
+    reg_hoje: regras atuais (para o 'paga hoje' e a trava); reg_novo: regras do ano da escada."""
+    base = carta_anual(valores_mensais, sm, reg_hoje)
+    media = D(base['media'])
+    out = dict(base)
+    if base['categoria'] == 'nova' or media <= 0:
+        out.update({'nova': True, 'escada': None, 'paga_hoje': 0.0, 'paga': 0.0, 'dd': 0.0, 'niv': 0.0,
+                    'diferenca': 0.0, 'pct_efetivo': 10.0, 'betel_valor': 0.0, 'fundo_local_valor': 0.0,
+                    'pastor': 0.0, 'falta_piso': 0.0, 'travada': False})
+        return out
+    e = escada(media, sm, reg_novo)
+    hoje = centavos(media * D(reg_hoje['pct_dizimo_dizimos']))
+    # 'Paga hoje': a carta em vigor (se existir) diz se a congregação paga nivelação; senão, a regra atual.
+    if base['nivelacao'] if nivelacao_hoje is None else nivelacao_hoje:
+        hoje += centavos(media * D(reg_hoje['pct_nivelacao']))
+    trava = bool(int(reg_novo.get('escada_trava', 1)))
+    paga = D(e['escada'])
+    travada = trava and hoje > paga
+    if travada:
+        paga = hoje
+    dd = D(e['dd'])
+    niv = paga - dd
+    ate_teto = min(media, D(e['teto']))
+    base_betel = ate_teto - paga + D(e['exc_pastor'])
+    betel = centavos(base_betel * D(reg_novo.get('pct_betel', 0.04)))
+    base_fl = base_betel - betel
+    fundo = centavos(base_fl * D(base['fundo_local_pct']) / 100)
+    pastor = base_fl - fundo
+    falta_piso = max(Decimal(0), D(sm) - media)
+    out.update({'nova': False, 'escada': e, 'paga_hoje': float(hoje), 'paga': float(centavos(paga)),
+                'dd': float(dd), 'niv': float(centavos(niv)), 'diferenca': float(centavos(paga - hoje)),
+                'pct_efetivo': float(paga / ate_teto * 100), 'betel_valor': float(betel),
+                'fundo_local_valor': float(fundo), 'pastor': float(centavos(pastor)),
+                'falta_piso': float(centavos(falta_piso)), 'travada': travada})
+    return out
+
+
+def lista_compromissos_escada(c, sm, reg):
+    brl = lambda v: ('R$ ' + f'{v:,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.'))
+    pct = lambda x: (f'{x * 100:.0f}%')
+    L = []
+    if c.get('nova'):
+        L.append(('Dízimo dos Dízimos à Tesouraria Nacional (congregação nova)', '10% da entrada'))
+    else:
+        ant = 0
+        for lim, p in faixas_escada(reg):
+            dest = 'Dízimo dos Dízimos' if lim <= LIMITE_DD_SM else 'Nivelação'
+            L.append((f'{dest}: parte da entrada de {brl(ant * sm)} a {brl(lim * sm)}', pct(p)))
+            ant = lim
+        L.append((f'Acima de {brl(ant * sm)} (teto do pastor)',
+                  f"{pct(reg.get('excedente_pastor', 0.3))} pastor · {pct(reg.get('excedente_caixa', 0.2))} caixa da congregação · "
+                  f"{pct(reg.get('excedente_nacional', 0.5))} Fundo Nacional"))
+    L.append(('Associação de Pastores Betel', '4% do que fica depois dos dízimos'))
+    L.append(('Aporte ao fundo local', f"{c['fundo_local_pct']}% do que fica depois dos dízimos e do Betel"))
     L.append(('Oferta missionária', 'Sim'))
     if c['categoria'] == 'formada':
         L += [('Oferta Raios de Luz', 'Sim'), ('Oferta Safras para Cristo', 'Sim'),

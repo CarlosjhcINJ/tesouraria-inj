@@ -211,7 +211,8 @@ def test_fluxo_completo(app):
                '/lancar?tipo=Saída', '/visao-geral', '/lancamentos?livro=Projetos', '/livro-do-mes?ano=2026&mes=9']),
         (pas, ['/', '/lancamentos', '/dizimos', '/fechamento?ano=2026&mes=9', '/carta?ano=2026']),
         (adm, ['/nacional/envios', '/nacional/livro', '/nacional/livro?ano=2025', '/nacional/cartas?ano=2027', '/nacional/regras', '/admin', '/nacional/auditoria',
-               f'/nacional/carta/{cid}/2026']),
+               f'/nacional/carta/{cid}/2026', '/nacional/escada?ano=2027', '/nacional/escada?ano=2027&entrada=8957,64',
+               f'/nacional/escada/{cid}/2027']),
     ]:
         for p in paginas:
             r = cli.get(p, follow_redirects=True)
@@ -809,3 +810,26 @@ def test_minimos_para_todas():
     c = R.carta_anual([244.0] * 12, 1621, reg)          # congregação pequena (como Sorocaba)
     assert c['betel'] is True and c['fundo_local_pct'] == 1
     assert R.carta_anual([3700.0] * 12, 1621, reg)['fundo_local_pct'] == 2   # (3700 − 370) / 1621 = 2,05 SM
+
+
+def test_escada_2027_planilha():
+    """Escada ajustada 10/15/20/30/35 com os números da planilha do Modelo de Contribuição 2027."""
+    reg = {'pct_dizimo_dizimos': 0.10, 'pct_nivelacao': 0.05, 'pct_betel': 0.04, 'fator_nivelacao': 1.25,
+           'fator_formacao': 1 / 3}
+    e = R.escada(8957.64, 1621, reg)
+    assert (e['dd'], e['niv'], e['escada']) == (405.25, 1552.59, 1957.84)
+    c = R.carta_escada([8957.64] * 12, 1621, reg, reg, nivelacao_hoje=True)
+    assert c['paga'] == 1957.84 and c['betel_valor'] == 279.99 and c['fundo_local_pct'] == 4
+    assert c['fundo_local_valor'] == 268.79
+    # trava: Ceilândia pagaria menos pela escada pura, então fica no valor de hoje
+    t = R.carta_escada([3280.60] * 12, 1621, reg, reg, nivelacao_hoje=True)
+    assert t['travada'] and t['paga'] == t['paga_hoje'] and t['escada']['escada'] == 412.97
+    # sem trava vale a escada pura
+    s = R.carta_escada([3280.60] * 12, 1621, reg, dict(reg, escada_trava=0), nivelacao_hoje=True)
+    assert s['paga'] == 412.97
+    # acima do teto (10 SM): excedente 30/20/50
+    x = R.escada(108105, 1621, reg)
+    assert (x['escada'], x['exc_nacional'], x['exc_caixa'], x['exc_pastor']) == (4376.70, 45947.50, 18379.00, 27568.50)
+    # piso: entrada abaixo de 1 SM
+    m = R.carta_escada([1294.30] * 12, 1621, reg, reg, nivelacao_hoje=False)
+    assert m['falta_piso'] == 326.70 and m['paga'] == 129.43

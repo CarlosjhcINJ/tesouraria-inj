@@ -1,0 +1,119 @@
+{% extends 'base.html' %}
+{% block title %}Escada {{ ano }} — Tesouraria INJ{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item"><a href="{{ url_for('nacional_cartas', ano=ano) }}">Cartas anuais</a></li><li class="breadcrumb-item active">Escada {{ ano }}</li>{% endblock %}
+
+{% block content %}
+<div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+  <div>
+    <h1 class="page-title">Escada de contribuição {{ ano }}</h1>
+    <p class="text-muted mb-0 small">
+      Modelo aprovado em assembleia. Base: média dos dízimos de {{ MESES[janela[0][1] - 1] }}/{{ janela[0][0] }} a
+      {{ MESES[janela[-1][1] - 1] }}/{{ janela[-1][0] }}, medida no salário mínimo de {{ sm | brl }}.
+      <b>Esta página só calcula:</b> não muda as cartas emitidas nem o fechamento dos meses.
+    </p>
+  </div>
+  <div class="d-flex gap-2 align-items-center">
+    <form class="d-flex gap-2 align-items-center">
+      <label class="form-label mb-0 small fw-semibold">Ano:</label>
+      <select name="ano" class="form-select form-select-sm" style="width:90px" onchange="this.form.submit()">
+        {% for a in anos if a >= 2027 %}<option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>{% endfor %}
+      </select>
+    </form>
+    <button class="btn btn-outline-secondary btn-sm" onclick="window.print()"><i class="bi bi-printer me-1"></i>Imprimir</button>
+  </div>
+</div>
+
+<div class="row g-3 mb-3">
+  <div class="col-lg-6">
+    <div class="table-card h-100"><div class="p-3">
+      <h6 class="fw-bold mb-2">As faixas</h6>
+      <table class="table table-sm mb-2 small">
+        <thead><tr><th>Faixa da entrada mensal</th><th class="text-end">%</th><th>Vai para</th></tr></thead>
+        <tbody>
+          {% set ns = namespace(ant=0) %}
+          {% for lim, pct in faixas %}
+          <tr><td>{{ (ns.ant * sm) | brl }} a {{ (lim * sm) | brl }} <span class="text-muted">({{ ns.ant|int }} a {{ lim|int }} SM)</span></td>
+              <td class="text-end fw-semibold">{{ ('%.0f' % (pct * 100))|replace('.', ',') }}%</td><td>{{ 'Dízimo dos Dízimos' if lim <= 2 else 'Nivelação' }}</td></tr>
+          {% set ns.ant = lim %}{% endfor %}
+          <tr><td>Acima de {{ (ns.ant * sm) | brl }} (teto do pastor)</td><td class="text-end">—</td>
+              <td>{{ ('%.0f' % (reg.get('excedente_pastor', 0.3) * 100))|replace('.', ',') }}% pastor · {{ ('%.0f' % (reg.get('excedente_caixa', 0.2) * 100))|replace('.', ',') }}% caixa · {{ ('%.0f' % (reg.get('excedente_nacional', 0.5) * 100))|replace('.', ',') }}% Fundo Nacional</td></tr>
+        </tbody>
+      </table>
+      <p class="small text-muted mb-0">Cada % vale só para a parte da entrada dentro da faixa. Depois da escada: Betel 4%, e o fundo local
+        ({{ 'com' if reg.get('escada_trava', 1) else 'sem' }} trava de transição: {{ 'nenhuma congregação paga menos do que paga hoje' if reg.get('escada_trava', 1) else 'vale só a escada' }}).
+        Os percentuais se ajustam em <a href="{{ url_for('nacional_regras') }}">Regras e conta</a>.</p>
+    </div></div>
+  </div>
+  <div class="col-lg-6">
+    <div class="table-card h-100"><div class="p-3">
+      <h6 class="fw-bold mb-2">Calcular uma entrada</h6>
+      <form class="d-flex gap-2 mb-2"><input type="hidden" name="ano" value="{{ ano }}"/>
+        <input name="entrada" class="form-control form-control-sm" inputmode="decimal" placeholder="Entrada de dízimos do mês, ex.: 8957,64" value="{{ entrada }}"/>
+        <button class="btn btn-primary-custom btn-sm text-nowrap"><i class="bi bi-calculator me-1"></i>Calcular</button></form>
+      {% if calc %}
+      <table class="table table-sm mb-0 small">
+        <tbody>
+          {% for f in calc.faixas if f.parte > 0 %}
+          <tr><td>Faixa {{ f.n }}: {{ f.parte | brl }} × {{ ('%.0f' % (f.pct * 100))|replace('.', ',') }}%</td><td class="text-end">{{ f.valor | brl }}</td></tr>
+          {% endfor %}
+          <tr><td>Dízimo dos Dízimos</td><td class="text-end">{{ calc.dd | brl }}</td></tr>
+          <tr><td>Nivelação</td><td class="text-end">{{ calc.niv | brl }}</td></tr>
+          <tr class="fw-bold"><td>Total à Nacional pela escada ({{ ('%.1f' % calc.pct_efetivo)|replace('.', ',') }}% da entrada{% if calc.excedente %} até o teto{% endif %})</td><td class="text-end">{{ calc.escada | brl }}</td></tr>
+          {% if calc.excedente %}
+          <tr><td>Excedente acima do teto: {{ calc.excedente | brl }}</td><td class="text-end small">Nacional {{ calc.exc_nacional | brl }} · caixa {{ calc.exc_caixa | brl }} · pastor {{ calc.exc_pastor | brl }}</td></tr>
+          {% endif %}
+          <tr><td class="text-muted" colspan="2">Entrada de {{ calc.entrada | brl }} = {{ ('%.2f' % calc.em_sm)|replace('.', ',') }} salários mínimos.</td></tr>
+        </tbody>
+      </table>
+      {% else %}<p class="small text-muted mb-0">Digite a entrada de um mês e veja quanto vai em cada faixa.</p>{% endif %}
+    </div></div>
+  </div>
+</div>
+
+{% set aj = linhas | selectattr('p.falta_piso') | list %}
+<div class="table-card">
+  <div class="table-responsive">
+    <table class="table mb-0 align-middle small">
+      <thead><tr>
+        <th>Congregação</th><th class="text-end">Média mensal</th><th class="text-end">Paga hoje</th><th class="text-end">Escada {{ ano }}</th>
+        <th class="text-end">Diferença</th><th class="text-end">% da entrada</th><th class="text-end">Dízimo dos Dízimos</th><th class="text-end">Nivelação</th>
+        <th class="text-end">Betel</th><th class="text-end">Fundo local</th><th class="text-end">Fica p/ pastor</th><th class="text-end">Falta p/ 1 SM</th><th></th>
+      </tr></thead>
+      <tbody>
+        {% for l in linhas %}{% set p = l.p %}
+        <tr>
+          <td class="fw-semibold">{{ l.c['nome'] }}<span class="d-block text-muted fw-normal">{{ CATEGORIAS_CONG[p.categoria] }}{% if not p.nova %} · {{ ('%.2f' % (p.media / sm))|replace('.', ',') }} SM{% endif %}</span></td>
+          {% if p.nova %}
+          <td class="text-end text-muted" colspan="11">Congregação nova: contribui com 10% e entra na escada no ano seguinte.</td>
+          {% else %}
+          <td class="text-end">{{ p.media | brl }}<span class="d-block text-muted">{{ p.meses }} meses</span></td>
+          <td class="text-end">{{ p.paga_hoje | brl }}</td>
+          <td class="text-end fw-semibold">{{ p.paga | brl }}{% if p.travada %}<span class="d-block text-warning-emphasis fw-normal" title="Pela escada pura seria {{ p.escada.escada | brl }}">trava</span>{% endif %}</td>
+          <td class="text-end {{ 'text-success' if p.diferenca > 0 else '' }}">{{ ('+' if p.diferenca > 0 else '') }}{{ p.diferenca | brl }}</td>
+          <td class="text-end">{{ ('%.1f' % p.pct_efetivo)|replace('.', ',') }}%</td>
+          <td class="text-end">{{ p.dd | brl }}</td>
+          <td class="text-end">{{ p.niv | brl }}</td>
+          <td class="text-end">{{ p.betel_valor | brl }}</td>
+          <td class="text-end">{{ p.fundo_local_pct }}%<span class="d-block text-muted">{{ p.fundo_local_valor | brl }}</span></td>
+          <td class="text-end">{{ p.pastor | brl }}</td>
+          <td class="text-end {{ 'text-danger fw-semibold' if p.falta_piso else 'text-muted' }}">{{ p.falta_piso | brl if p.falta_piso else '—' }}</td>
+          {% endif %}
+          <td class="text-end"><a class="btn btn-sm btn-outline-primary text-nowrap" href="{{ url_for('nacional_escada_carta', cid=l.c['id'], ano=ano) }}"><i class="bi bi-envelope-paper me-1"></i>Carta</a></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="13" class="text-center text-muted py-5">Nenhuma congregação ativa.</td></tr>
+        {% endfor %}
+      </tbody>
+      {% if linhas %}
+      <tfoot><tr class="fw-bold">
+        <td>Total por mês</td><td class="text-end">{{ tot.media | brl }}</td><td class="text-end">{{ tot.paga_hoje | brl }}</td><td class="text-end">{{ tot.paga | brl }}</td>
+        <td class="text-end">{{ tot.diferenca | brl }}</td><td></td><td class="text-end">{{ tot.dd | brl }}</td><td class="text-end">{{ tot.niv | brl }}</td>
+        <td class="text-end">{{ tot.betel_valor | brl }}</td><td class="text-end">{{ tot.fundo_local_valor | brl }}</td><td class="text-end">{{ tot.pastor | brl }}</td><td class="text-end">{{ tot.falta_piso | brl }}</td><td></td>
+      </tr></tfoot>
+      {% endif %}
+    </table>
+  </div>
+</div>
+<p class="small text-muted mt-2">“Paga hoje” = Dízimo dos Dízimos 10% + Nivelação 5% (se a carta em vigor tem nivelação), sobre a mesma média.
+  “Falta p/ 1 SM” = quanto falta para a entrada bruta chegar a um salário mínimo (piso do pastor). As congregações sem dízimos lançados na janela aparecem como novas: use o ajuste manual da carta anual.</p>
+{% endblock %}

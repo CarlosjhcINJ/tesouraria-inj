@@ -18,6 +18,7 @@
         {% for a in anos %}<option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>{% endfor %}
       </select>
     </form>
+    <a href="{{ url_for('nacional_escada', ano=ano if ano >= 2027 else 2027) }}" class="btn btn-outline-primary btn-sm"><i class="bi bi-calculator me-1"></i>Calcular escada {{ ano if ano >= 2027 else 2027 }}</a>
     <form method="POST" onsubmit="return confirm('Emitir a carta de {{ ano }} para todas as congregações que ainda não têm? As já emitidas não mudam.')">
       <input type="hidden" name="ano" value="{{ ano }}"/><input type="hidden" name="acao" value="todas"/>
       <button class="btn btn-primary-custom btn-sm"><i class="bi bi-send me-1"></i>Emitir as que faltam</button>

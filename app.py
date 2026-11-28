@@ -2558,6 +2558,58 @@ def nacional_cartas():
                            janela=janela)
 
 
+def _escada_dados(conn, ano):
+    """Escada do ano para todas as congregações ativas (só cálculo; não grava nada)."""
+    congs = conn.execute('SELECT * FROM congregacoes WHERE ativo=1 ORDER BY nome').fetchall()
+    sm = regras_em(conn, f'{ano - 1}-12-31')['salario_minimo']
+    reg_hoje = regras_em(conn, f'{ano - 1}-12-31')
+    reg_novo = dict(reg_hoje, **regras_em(conn, f'{ano}-01-01'))
+    janela = R.janela_carta(ano)
+    linhas = []
+    for c in congs:
+        vals = []
+        for a, m in janela:
+            t = conn.execute('SELECT COALESCE(SUM(dizimo_bruto),0) AS t FROM dizimos WHERE cong_id=? AND ano=? AND mes=?',
+                             (c['id'], a, MESES[m - 1])).fetchone()['t']
+            vals.append(float(t))
+        vig = conn.execute('SELECT nivelacao FROM compromissos WHERE cong_id=? AND ano=?', (c['id'], ano - 1)).fetchone()
+        p = R.carta_escada(vals, sm, reg_hoje, reg_novo, bool(vig['nivelacao']) if vig else None)
+        linhas.append({'c': c, 'p': p})
+    tot = {k: sum((l['p'].get(k) or 0) for l in linhas) for k in
+           ('media', 'paga_hoje', 'paga', 'diferenca', 'dd', 'niv', 'betel_valor', 'fundo_local_valor', 'pastor', 'falta_piso')}
+    return {'linhas': linhas, 'sm': sm, 'reg': reg_novo, 'janela': janela, 'faixas': R.faixas_escada(reg_novo), 'tot': tot}
+
+
+@app.route('/nacional/escada')
+@papel_required('admin', 'supervisor')
+def nacional_escada():
+    ano = ano_arg(max(2027, date.today().year + (1 if date.today().month >= 11 else 0)))
+    with get_db() as conn:
+        dados = _escada_dados(conn, ano)
+    calc = None
+    entrada = (request.args.get('entrada') or '').strip()
+    if entrada:
+        try:
+            v = float(entrada.replace('.', '').replace(',', '.')) if ',' in entrada else float(entrada)
+            calc = R.escada(v, dados['sm'], dados['reg'])
+        except ValueError:
+            flash('Digite a entrada só com números, ex.: 8957,64', 'danger')
+    return render_template('nacional_escada.html', cfg=get_cfg(), ano=ano, anos=ANOS, calc=calc, entrada=entrada, **dados)
+
+
+@app.route('/nacional/escada/<int:cid>/<int:ano>')
+@papel_required('admin', 'supervisor')
+def nacional_escada_carta(cid, ano):
+    with get_db() as conn:
+        dados = _escada_dados(conn, ano)
+    linha = next((l for l in dados['linhas'] if l['c']['id'] == cid), None)
+    if not linha:
+        abort(404)
+    lista = R.lista_compromissos_escada(linha['p'], dados['sm'], dados['reg'])
+    return render_template('carta_escada.html', cfg=get_cfg(), ano=ano, anos=ANOS, l=linha, lista=lista,
+                           nacional=config_nacional(), hoje=date.today(), **{k: dados[k] for k in ('sm', 'reg', 'janela')})
+
+
 @app.route('/nacional/carta/<int:cid>/<int:ano>')
 @papel_required('admin', 'supervisor')
 def nacional_carta_ver(cid, ano):

@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+{% block title %}Carta {{ ano }} — {{ l.c['nome'] }} — Tesouraria INJ{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item"><a href="{{ url_for('nacional_escada', ano=ano) }}">Escada {{ ano }}</a></li><li class="breadcrumb-item active">Carta</li>{% endblock %}
+
+{% block content %}
+{% set p = l.p %}
+<div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+  <div>
+    <h1 class="page-title">Carta de responsabilidades {{ ano }}</h1>
+    <p class="text-muted mb-0 small">Prévia com a escada {{ ano }}. Para valer no sistema, emita a carta em Cartas anuais.</p>
+  </div>
+  <button class="btn btn-outline-secondary btn-sm" onclick="window.print()"><i class="bi bi-printer me-1"></i>Imprimir</button>
+</div>
+
+<div class="carta-doc">
+  <div class="carta-head">
+    <img src="{{ url_for('static', filename='img/logo-inj.png') }}" alt="Igreja do Nome de Jesus"/>
+    <div class="sede"><strong>IGREJA DO NOME DE JESUS</strong><br/>Sede Nacional<br/>{{ nacional.endereco_sede }}<br/>CNPJ: {{ nacional.cnpj }}</div>
+  </div>
+  <p><b>De:</b> Bispo Missionário e Diretoria<br/><b>Para:</b> Pastor da congregação de {{ l.c['nome'] }}<br/>
+    <b>Assunto:</b> envios à Tesouraria Nacional e responsabilidades para {{ ano }}<br/>
+    <b>Data:</b> {{ hoje.strftime('%d/%m/%Y') }}</p>
+  <p>Uma saudação cordial do Bispo Missionário e da Diretoria, desejando as maiores bênçãos do Senhor sobre vossa vida, família e congregação.</p>
+  {% if p.nova %}
+  <p>A congregação de {{ l.c['nome'] }} não tem dízimos lançados entre {{ MESES[janela[0][1] - 1] }}/{{ janela[0][0] }} e {{ MESES[janela[-1][1] - 1] }}/{{ janela[-1][0] }}.
+     Como congregação nova, contribui em {{ ano }} com 10% da entrada de dízimos e passa a seguir a escada no ano seguinte.</p>
+  {% else %}
+  <p>Conforme o modelo de contribuição aprovado em assembleia, e com base no estudo da tesouraria local de {{ p.meses }} meses,
+     a congregação de {{ l.c['nome'] }} teve média mensal de dízimos de <b>{{ p.media | brl }}</b>, o que equivale a
+     <b>{{ ('%.2f' % (p.media / sm))|replace('.', ',') }} salários mínimos</b> (salário mínimo de referência: {{ sm | brl }}), e fica classificada como
+     <b>{{ CATEGORIAS_CONG[p.categoria] | upper }}</b>.</p>
+  <p>A partir de {{ ano }}, o envio à Tesouraria Nacional segue a escada por faixas: cada percentual vale só para a parte da entrada
+     dentro da faixa, de modo que quem recebe mais contribui mais, sem saltos. Com a média acima, o envio estimado é de
+     <b>{{ p.paga | brl }} por mês ({{ ('%.1f' % p.pct_efetivo)|replace('.', ',') }}% da entrada)</b>: {{ p.dd | brl }} de Dízimo dos Dízimos{% if p.niv %} e {{ p.niv | brl }} de Nivelação{% endif %}.
+     {% if p.travada %}Pela regra de transição, nenhuma congregação paga menos do que pagava antes: por isso o valor fica em {{ p.paga | brl }} (a escada pura daria {{ p.escada.escada | brl }}).{% endif %}
+     O valor de cada mês se calcula sobre a entrada real daquele mês.</p>
+  {% endif %}
+  <p>Depois dos dízimos, a congregação envia 4% à Associação de Pastores Betel e faz o aporte de {{ p.fundo_local_pct }}% ao fundo local, que fica na congregação.
+     {% if p.falta_piso %}Como a entrada está abaixo de um salário mínimo, a Regional completará o sustento do pastor até 1 salário mínimo (faltam cerca de {{ p.falta_piso | brl }} por mês).{% endif %}
+     Os envios devem ser feitos até o dia 5 de cada mês.</p>
+  <table class="table table-sm mt-3">
+    <thead><tr><th>Compromisso para {{ ano }}</th><th>Valor</th></tr></thead>
+    <tbody>{% for item, valor in lista %}<tr><td>{{ item }}</td><td>{{ valor }}</td></tr>{% endfor %}</tbody>
+  </table>
+  <p class="mt-3 mb-0">Agradecemos ao pastor pelo compromisso e pela pontualidade nos envios, em cumprimento ao nosso Regulamento Interno.</p>
+</div>
+{% endblock %}

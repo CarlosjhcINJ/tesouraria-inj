@@ -197,15 +197,28 @@ def liquidar_dizimo(bruto, comp, reg):
 
 
 def liquidar_pct_fixo(bruto, comp, reg):
-    """Modelo 2027: % fixo do ano (carta) sobre a entrada do mês até o teto (10 SM de referência).
+    """Modelo 2027: % fixo do ano (carta) sobre a entrada do mês até o teto (10 SM de referência, acumulado no ano
+    quando comp['historico'] traz as entradas dos meses anteriores).
     Dízimo dos Dízimos = 10%; Nivelação = o resto do %. O que passa do teto no mês se divide
     pastor / caixa da congregação / Fundo Nacional. Betel 4% e fundo local depois, como sempre."""
     b = centavos(bruto)
     sm = D(comp.get('salario_minimo') or reg['salario_minimo'])
     lim = D(reg.get('escada_lim5', ESCADA_PADRAO[-1][0]))
     teto = centavos(sm * lim)
-    base = min(b, teto)
-    excedente = b - base
+    hist = comp.get('historico')
+    if hist is None:
+        excedente = max(Decimal(0), b - teto)
+    else:
+        # Teto acumulado no ano (decisão de 28/11/2026): compara o total do ano até este mês com teto × meses.
+        # Mês alto que só compensa meses baixos não gera excedente; o que já foi tratado como excedente não conta de novo.
+        acum, ja = Decimal(0), Decimal(0)
+        for j, h in enumerate(hist, 1):
+            acum += centavos(h)
+            ja = max(ja, acum - teto * j)
+        acum += b
+        total = max(Decimal(0), acum - teto * (len(hist) + 1))
+        excedente = min(b, max(Decimal(0), total - ja))
+    base = b - excedente
     pct = D(comp['pct_nacional']) / 100
     nac_escada = centavos(base * pct)
     dd = min(nac_escada, centavos(base * D(reg['pct_dizimo_dizimos'])))
@@ -343,9 +356,9 @@ def texto_carta(nome_cong, ano, c):
               .replace('.', ',', 1) +
               f", calculado pela escada de faixas de salário mínimo sobre a média do ano anterior: quem recebe mais contribui "
               f"mais e quem recebe menos contribui menos. A Nivelação forma o fundo que garante que nenhum pastor fique com "
-              f"sustento abaixo de um salário mínimo. Acima do teto de 10 salários "
-              f"mínimos no mês, o excedente se divide em 30% para o pastor, 20% para a caixa da congregação e 50% para o Fundo "
-              f"Nacional de obras novas. Depois dos dízimos, envia 4% à Associação de Pastores Betel e faz o aporte de "
+              f"sustento abaixo de um salário mínimo. O teto do pastor é de 10 salários "
+              f"mínimos por mês, somados ao longo do ano: só quando o total do ano passar do teto acumulado, a parte que passar "
+              f"se divide em 30% para o pastor, 20% para a caixa da congregação e 50% para o Fundo Nacional de obras novas. Depois dos dízimos, envia 4% à Associação de Pastores Betel e faz o aporte de "
               f"{c['fundo_local_pct']}% ao fundo local. Os envios devem ser feitos até o dia 5 de cada mês.")
         return p1, p2
     p2 = (f"Após enviar o Dízimo dos Dízimos à Tesouraria Nacional, a congregação fará mensalmente o aporte de "
@@ -362,7 +375,7 @@ def lista_compromissos(c):
         if c['pct_nacional'] > 10:
             L.append(('Nivelação: fundo para que nenhum pastor fique abaixo de 1 salário mínimo', fmt(c['pct_nacional'] - 10)))
         L.append(('Total à Tesouraria Nacional (fixo no ano)', fmt(c['pct_nacional']) + ' da entrada do mês'))
-        L.append(('Acima de 10 salários mínimos no mês', '30% pastor · 20% caixa · 50% Fundo Nacional'))
+        L.append(('Acima do teto (10 salários mínimos por mês, somados no ano)', '30% pastor · 20% caixa · 50% Fundo Nacional'))
     elif c['nivelacao']:
         L.append(('Nivelação (fundo nacional de nivelação)', '5%'))
     if c['betel']:

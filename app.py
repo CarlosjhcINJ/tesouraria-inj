@@ -1664,16 +1664,30 @@ def compromisso_de(conn, cid, ano):
             'salario_minimo': float(c['salario_minimo'] or 0)}
 
 
+def totais_mensais(conn, cid, ano):
+    """Dízimo bruto de cada mês do ano (janeiro a dezembro)."""
+    tot = {r['mes']: float(r['t']) for r in conn.execute(
+        'SELECT mes, COALESCE(SUM(dizimo_bruto),0) AS t FROM dizimos WHERE cong_id=? AND ano=? GROUP BY mes', (cid, ano)).fetchall()}
+    return [tot.get(m, 0.0) for m in MESES]
+
+
+def comp_do_mes(comp, totais, mes_idx):
+    """Escada 2027: o teto é acumulado no ano, então o cálculo do mês leva as entradas dos meses anteriores."""
+    if comp and comp.get('pct_nacional'):
+        return dict(comp, historico=totais[:mes_idx - 1])
+    return comp
+
+
 def liquidacao_por_mes(conn, cid, ano, meses=None):
     """Liquidação oficial de cada mês: o total do mês dividido uma vez (igual ao fechamento)."""
     comp = compromisso_de(conn, cid, ano) or {'categoria': 'nova', 'nivelacao': False, 'fundo_local_pct': 0, 'betel': False}
+    totais = totais_mensais(conn, cid, ano)
     out = []
     for m in (meses or MESES):
-        bruto = float(conn.execute('SELECT COALESCE(SUM(dizimo_bruto),0) AS t FROM dizimos WHERE cong_id=? AND ano=? AND mes=?',
-                                   (cid, ano, m)).fetchone()['t'])
+        bruto = totais[R.mes_num(m) - 1]
         if not bruto:
             continue
-        liq = R.liquidar_dizimo(bruto, comp, regras_em(conn, f'{ano}-{R.mes_num(m):02d}-01'))
+        liq = R.liquidar_dizimo(bruto, comp_do_mes(comp, totais, R.mes_num(m)), regras_em(conn, f'{ano}-{R.mes_num(m):02d}-01'))
         out.append({'mes': m, 'bruto': liq['bruto'], 'dd': liq['dd'], 'niv': liq['niv'], 'betel': liq['betel'],
                     'nac': round(liq['nac'], 2), 'fl': liq['fundo_local'], 'liq': liq['liquido']})
     return out
@@ -1766,7 +1780,7 @@ def calcular_mes(conn, cid, ano, mes):
     reg = regras_em(conn, f'{ano}-{mes:02d}-01')
     if not comp:
         return None, reg
-    calc = R.fechar_mes(float(bruto), comp, envios, reg, mes)
+    calc = R.fechar_mes(float(bruto), comp_do_mes(comp, totais_mensais(conn, cid, ano), mes), envios, reg, mes)
     sem = R.MESES_SEMESTRAIS.get(mes)
     if sem:
         periodo = [MESES[m - 1] for m in range(R.INICIO_SEMESTRAL[sem], mes + 1)]

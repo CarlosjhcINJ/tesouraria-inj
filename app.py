@@ -2543,15 +2543,19 @@ def nacional_cartas():
                         abort(400)
                     p = {'categoria': cat, 'nivelacao': request.form.get('nivelacao') == '1',
                          'fundo_local_pct': max(0, min(30, int(request.form.get('fundo_local_pct') or 0))),
-                         'betel': request.form.get('betel') == '1', 'media': float(request.form.get('media') or 0),
+                         'betel': request.form.get('betel') == '1', 'media': float((request.form.get('media') or '0').replace('.', '').replace(',', '.') if ',' in (request.form.get('media') or '') else (request.form.get('media') or 0)),
                          'meses': int(request.form.get('meses') or 0)}
                     if 'escada_pct1' in reg:
                         try:
                             pn = float((request.form.get('pct_nacional') or '').replace(',', '.'))
                         except ValueError:
                             pn = None
-                        p['pct_nacional'] = round(max(10.0, min(35.0, pn)), 1) if pn else None
-                        p['nivelacao'] = bool(p['pct_nacional'] and p['pct_nacional'] > 10)
+                        if not pn:
+                            # % em branco: calcula pela escada com a média digitada (ex.: média da planilha)
+                            pn = R.pct_escada(p['media'], sm, reg, nivelacao_vigente(conn, int(request.form['cong_id']), ano),
+                                              p['meses'] or 1)['pct_nacional']
+                        p['pct_nacional'] = round(max(10.0, min(35.0, pn)), 1)
+                        p['nivelacao'] = p['pct_nacional'] > 10
                     obs = request.form.get('observacao', '')[:300] or 'Emitida manualmente'
                 else:
                     p = proposta(cid)

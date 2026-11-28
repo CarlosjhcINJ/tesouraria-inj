@@ -871,3 +871,19 @@ def test_importar_medias_planilha(app):
     with appmod.get_db() as conn:
         c = conn.execute('SELECT * FROM compromissos WHERE cong_id=? AND ano=2027', (cid,)).fetchone()
     assert c['pct_nacional'] == 12.6 and abs(c['media'] - 3280.60) < 0.01 and 'planilha' in c['observacao']
+
+
+def test_teto_acumulado_no_ano():
+    reg = {k: v for k, v, _ in R.REGRAS_PADRAO}
+    comp = {'pct_nacional': 21.9, 'fundo_local_pct': 4, 'betel': True, 'salario_minimo': 1621}
+    # meses baixos antes: um mês de 20 mil não passa do teto acumulado (3 × 16.210 = 48.630)
+    a = R.liquidar_dizimo(20000, dict(comp, historico=[9000, 9000]), reg)
+    assert a['excedente'] == 0
+    # mês extraordinário: acumulado 9.000 + 108.105 contra 2 × 16.210 -> excedente 84.685
+    b = R.liquidar_dizimo(108105, dict(comp, historico=[9000]), reg)
+    assert b['excedente'] == 84685.00 and b['exc_nacional'] == 42342.50
+    # o excedente já tratado não conta de novo no mês seguinte
+    c = R.liquidar_dizimo(9000, dict(comp, historico=[9000, 108105]), reg)
+    assert c['excedente'] == 0
+    # sem histórico (cálculo avulso) vale o teto do mês
+    assert R.liquidar_dizimo(20000, comp, reg)['excedente'] == 3790.00

@@ -248,6 +248,10 @@ def init_db():
 
     # Norma de sempre (o sistema estava errado): Betel 4% é a contribuição do pastor para pertencer à Betel,
     # obrigatória para todos; fundo local começa em 1% para todas. Corrige uma vez as cartas já emitidas.
+    # 28/11/2026: escada sem trava — quem recebe mais dá mais, quem recebe menos dá menos (2 Co 8:12-15).
+    if not conn.execute("SELECT 1 FROM config_nacional WHERE key='mig_sem_trava_2026_11'").fetchone():
+        conn.execute("UPDATE regras SET valor=0 WHERE chave='escada_trava' AND vigencia='2027-01-01'")
+        conn.execute("INSERT INTO config_nacional (key, value) VALUES ('mig_sem_trava_2026_11', '1')")
     if not conn.execute("SELECT 1 FROM config_nacional WHERE key='mig_minimos_2026_11'").fetchone():
         conn.execute("UPDATE compromissos SET betel=1")
         conn.execute("UPDATE compromissos SET fundo_local_pct=1 WHERE fundo_local_pct < 1")

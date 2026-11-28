@@ -9,7 +9,7 @@
     <p class="text-muted mb-0 small">
       Modelo aprovado em assembleia. Base: média dos dízimos de {{ MESES[janela[0][1] - 1] }}/{{ janela[0][0] }} a
       {{ MESES[janela[-1][1] - 1] }}/{{ janela[-1][0] }}, medida no salário mínimo de {{ sm | brl }}.
-      A escada sobre a média dá o <b>% fixo do ano</b> de cada congregação (com a trava, nunca abaixo do que paga hoje). Esse % vai na carta anual (Cartas anuais → Emitir) e vale no fechamento de cada mês de {{ ano }}, com o teto de 10 SM conferido mês a mês. Esta página só mostra a simulação.
+      A escada sobre a média dá o <b>% fixo do ano</b> de cada congregação (sem trava: quem recebe mais dá mais, quem recebe menos dá menos). Esse % vai na carta anual (Cartas anuais → Emitir) e vale no fechamento de cada mês de {{ ano }}, com o teto de 10 SM conferido mês a mês. Esta página só mostra a simulação.
     </p>
   </div>
   <div class="d-flex gap-2 align-items-center">
@@ -40,7 +40,7 @@
         </tbody>
       </table>
       <p class="small text-muted mb-0">Cada % vale só para a parte da entrada dentro da faixa. Depois da escada: Betel 4%, e o fundo local
-        ({{ 'com' if reg.get('escada_trava', 1) else 'sem' }} trava de transição: {{ 'nenhuma congregação paga menos do que paga hoje' if reg.get('escada_trava', 1) else 'vale só a escada' }}).
+        ({{ 'com' if reg.get('escada_trava', 0) else 'sem' }} trava de transição: {{ 'nenhuma congregação paga menos do que paga hoje' if reg.get('escada_trava', 0) else 'vale só a escada' }}).
         Os percentuais se ajustam em <a href="{{ url_for('nacional_regras') }}">Regras e conta</a>.</p>
     </div></div>
   </div>

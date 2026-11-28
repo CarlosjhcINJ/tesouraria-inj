@@ -54,7 +54,7 @@ REGRAS_PADRAO = [
     ('excedente_pastor', 0.30, '2027-01-01'),
     ('excedente_caixa', 0.20, '2027-01-01'),
     ('excedente_nacional', 0.50, '2027-01-01'),
-    ('escada_trava', 1, '2027-01-01'),
+    ('escada_trava', 0, '2027-01-01'),   # sem trava: quem recebe menos dá menos (decisão de 28/11/2026)
 ]
 
 REGRAS_ROTULOS = {
@@ -171,7 +171,7 @@ def pct_escada(media, sm, reg, nivelacao_hoje, meses=1):
     e = escada(media, sm, reg)
     puro = e['escada'] / min(float(media), e['teto']) * 100
     hoje = (float(reg['pct_dizimo_dizimos']) + (float(reg['pct_nivelacao']) if nivelacao_hoje else 0)) * 100
-    trava = bool(int(reg.get('escada_trava', 1)))
+    trava = bool(int(reg.get('escada_trava', 0)))
     pct = max(puro, hoje) if trava else puro
     return {'pct_nacional': round(pct + 1e-9, 1), 'pct_escada_puro': round(puro, 2), 'travada': trava and hoje > puro,
             'nivelacao': round(pct + 1e-9, 1) > float(reg['pct_dizimo_dizimos']) * 100}

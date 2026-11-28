@@ -312,15 +312,15 @@ def test_recibo_configuracao_balanco_e_impressao(app):
     with appmod.get_db() as conn:
         c = conn.execute("SELECT * FROM compromissos WHERE ano=2027").fetchone()
         assert (c['categoria'], c['fundo_local_pct'], c['betel'], c['nivelacao']) == ('formada', 1, 1, 1) and c['confirmado_em']
-        # 2027 usa a escada: 2.500 (1,54 SM) dá 11,5% pela escada, mas a trava segura os 15% de hoje
-        assert c['pct_nacional'] == 15.0
+        # 2027 usa a escada, sem trava: 2.500 (1,54 SM) dá 11,8%
+        assert c['pct_nacional'] == 11.8
     # dízimo de janeiro/2027 liquidado com o % fixo do ano e a página do fechamento abre com a escada
     tes.post('/dizimos', data={'dizimo_bruto': '2.000,00', 'mes': 'janeiro', 'ano': 2027, 'data_registro': '10/01/2027'})
     with appmod.get_db() as conn:
         d = conn.execute("SELECT * FROM dizimos WHERE ano=2027").fetchone()
-        assert abs(d['pct_nacional'] - 0.15) < 1e-9
+        assert abs(d['pct_nacional'] - 0.118) < 1e-9
     fe = tes.get('/fechamento?ano=2027&mes=1').get_data(as_text=True)
-    assert 'escada 15,0%' in fe
+    assert 'escada 11,8%' in fe
     with appmod.get_db() as conn:
         conn.execute("DELETE FROM dizimos WHERE ano=2027")
     assert 'já foram confirmadas' in tes.post('/configuracoes', data=dados, follow_redirects=True).get_data(as_text=True)
@@ -830,9 +830,12 @@ def test_escada_2027_planilha():
     assert (e['dd'], e['niv'], e['escada']) == (405.25, 1552.59, 1957.84)
     vr = R.carta_anual([8957.64] * 12, 1621, reg, nivelacao_hoje=True)
     assert vr['pct_nacional'] == 21.9 and not vr['travada'] and vr['fundo_local_pct'] == 4
-    # trava: Ceilândia pagaria 12,59% pela escada pura; com 15% hoje fica em 15%
+    # sem trava (padrão): Ceilândia paga o que a escada dá, 12,6%
     ce = R.carta_anual([3280.60] * 12, 1621, reg, nivelacao_hoje=True)
-    assert ce['pct_nacional'] == 15.0 and ce['travada']
+    assert ce['pct_nacional'] == 12.6 and not ce['travada']
+    # com a trava ligada em Regras, ficaria nos 15% de hoje
+    ct = R.carta_anual([3280.60] * 12, 1621, dict(reg, escada_trava=1), nivelacao_hoje=True)
+    assert ct['pct_nacional'] == 15.0 and ct['travada']
     # Sorocaba paga 10% hoje (sem nivelação na carta): sobe para 11,4%
     so = R.carta_anual([2255.10] * 12, 1621, reg, nivelacao_hoje=False)
     assert so['pct_nacional'] == 11.4

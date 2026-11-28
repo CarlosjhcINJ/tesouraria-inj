@@ -856,3 +856,18 @@ def test_escada_2027_planilha():
     # carta da escada (estimativa): mesma regra
     c = R.carta_escada([8957.64] * 12, 1621, reg26, reg, nivelacao_hoje=True)
     assert c['pct_nacional'] == 21.9 and c['paga'] == round(8957.64 * 0.219, 2)
+
+
+def test_importar_medias_planilha(app):
+    adm = entrar(app, 'nacional', 'senha-forte-123')
+    with appmod.get_db() as conn:
+        conn.execute("INSERT INTO congregacoes (nome) VALUES ('Ceilândia')")
+        cid = conn.execute("SELECT id FROM congregacoes WHERE nome='Ceilândia'").fetchone()['id']
+    lista = 'Brasília (Ceilândia); 3.280,60\nLondrina; nova\nCidade Inexistente; 1000'
+    r = adm.post('/nacional/cartas', data={'ano': 2027, 'acao': 'importar', 'lista': lista}, follow_redirects=True)
+    html = r.get_data(as_text=True)
+    assert 'Lista guardada: 3' in html and 'planilha' in html and 'Londrina' in html
+    adm.post('/nacional/cartas', data={'ano': 2027, 'acao': 'emitir', 'cong_id': cid})
+    with appmod.get_db() as conn:
+        c = conn.execute('SELECT * FROM compromissos WHERE cong_id=? AND ano=2027', (cid,)).fetchone()
+    assert c['pct_nacional'] == 12.6 and abs(c['media'] - 3280.60) < 0.01 and 'planilha' in c['observacao']

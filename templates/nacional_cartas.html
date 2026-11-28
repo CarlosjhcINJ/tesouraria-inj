@@ -26,6 +26,19 @@
   </div>
 </div>
 
+<details class="mb-3" {% if not importada %}open{% endif %}>
+  <summary class="fw-semibold small">Importar as médias da planilha (Análise de Rendimento) — para quem ainda não tem dízimos no sistema</summary>
+  <form method="POST" class="mt-2">
+    <input type="hidden" name="ano" value="{{ ano }}"/><input type="hidden" name="acao" value="importar"/>
+    <p class="small text-muted mb-1">Uma linha por congregação: <code>Nome; média mensal; meses</code> (meses é opcional, padrão 12). Obra nova: <code>Londrina; nova</code>.
+      O sistema usa a média só quando a congregação não tem dízimos lançados de {{ MESES[janela[0][1] - 1] }}/{{ janela[0][0] }} a {{ MESES[janela[-1][1] - 1] }}/{{ janela[-1][0] }}.</p>
+    <textarea name="lista" rows="6" class="form-control form-control-sm mb-2" placeholder="Vila Ramos; 8957,64&#10;Brasília (Ceilândia); 3280,60&#10;Londrina; nova">{% for i in importada %}{{ i.nome }}; {{ ('%.2f' % i.media)|replace('.', ',') if i.media else 'nova' }}{% if i.meses != 12 %}; {{ i.meses }}{% endif %}
+{% endfor %}</textarea>
+    <button class="btn btn-sm btn-outline-primary"><i class="bi bi-upload me-1"></i>Guardar lista</button>
+    {% if pendentes %}<span class="small text-warning-emphasis ms-2">Ainda sem congregação cadastrada: {{ pendentes | map(attribute='nome') | join(', ') }}.</span>{% endif %}
+  </form>
+</details>
+
 <div class="table-card">
   <div class="table-responsive">
     <table class="table mb-0 align-middle">
@@ -34,7 +47,7 @@
         {% for l in linhas %}{% set p = l.proposta %}{% set a = l.atual %}
         <tr>
           <td class="fw-semibold">{{ l.c['nome'] }}</td>
-          <td class="text-end small">{{ p.media | brl }}<span class="d-block text-muted">{{ p.meses }} meses</span></td>
+          <td class="text-end small">{{ p.media | brl }}<span class="d-block text-muted">{{ p.meses }} meses{% if p.fonte == 'planilha' %} · planilha{% endif %}</span></td>
           <td class="small">
             <b>{{ CATEGORIAS_CONG[p.categoria] }}</b>{% if p.pct_nacional %} · <b>Nacional {{ ('%.1f' % p.pct_nacional)|replace('.', ',') }}%</b>{% if p.travada %} <span class="text-warning-emphasis" title="A escada pura daria {{ ('%.2f' % p.pct_escada_puro)|replace('.', ',') }}%">(trava)</span>{% endif %}{% endif %} · fundo local {{ p.fundo_local_pct }}%
             {% if p.nivelacao %} · nivelação{% endif %}{% if p.betel %} · Betel{% endif %}

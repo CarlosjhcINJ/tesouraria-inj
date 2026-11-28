@@ -2515,6 +2515,31 @@ def nacional_livro_excel():
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
 
+def base_importada(conn, ano):
+    r = conn.execute('SELECT value FROM config_nacional WHERE key=?', (f'base_importada_{ano}',)).fetchone()
+    try:
+        return json.loads(r['value']) if r else []
+    except ValueError:
+        return []
+
+
+def _nome_chaves(nome):
+    t = unicodedata.normalize('NFD', nome or '').encode('ascii', 'ignore').decode().lower()
+    t = re.sub(r'\b(igreja|congregacao|inj|do|da|de|em|nome|jesus)\b', ' ', t)
+    chaves = {re.sub(r'[^a-z0-9]+', ' ', x).strip() for x in [t, re.sub(r'\(.*?\)', '', t)] + re.findall(r'\((.*?)\)', t)}
+    return {c for c in chaves if len(c) >= 4}
+
+
+def _casar_importada(nome, itens):
+    """Linha da lista importada que corresponde à congregação (sem acento, sem maiúscula, aceita nome entre parênteses)."""
+    mine = _nome_chaves(nome)
+    for i in itens:
+        outras = _nome_chaves(i['nome'])
+        if mine & outras:
+            return i
+    return None
+
+
 @app.route('/nacional/cartas', methods=['GET', 'POST'])
 @papel_required('admin')
 def nacional_cartas():
@@ -2525,13 +2550,47 @@ def nacional_cartas():
         reg = regras_em(conn, f'{ano}-01-01')
         janela = R.janela_carta(ano)
 
+        importada = base_importada(conn, ano)
+        nomes = {c['id']: c['nome'] for c in congs}
+
         def proposta(cid):
             vals = []
             for a, m in janela:
                 t = conn.execute('SELECT COALESCE(SUM(dizimo_bruto),0) AS t FROM dizimos WHERE cong_id=? AND ano=? AND mes=?',
                                  (cid, a, MESES[m - 1])).fetchone()['t']
                 vals.append(float(t))
-            return R.carta_anual(vals, sm, reg, nivelacao_vigente(conn, cid, ano))
+            fonte = 'sistema'
+            if not any(vals):
+                imp = _casar_importada(nomes.get(cid, ''), importada)
+                if imp:
+                    n = max(1, min(12, int(imp.get('meses') or 12)))
+                    vals = [float(imp['media'])] * n + [0.0] * (12 - n) if imp['media'] else [0.0] * 12
+                    fonte = 'planilha'
+            p = R.carta_anual(vals, sm, reg, nivelacao_vigente(conn, cid, ano))
+            p['fonte'] = fonte
+            return p
+
+        if request.method == 'POST' and request.form.get('acao') == 'importar':
+            itens, erros = [], []
+            for linha in (request.form.get('lista') or '').splitlines():
+                partes = [x.strip() for x in re.split(r'[;\t|]', linha) if x.strip()]
+                if not partes:
+                    continue
+                try:
+                    media = parse_valor(partes[1]) if len(partes) > 1 and not re.fullmatch(r'(?i)nova', partes[1]) else 0.0
+                    meses = int(partes[2]) if len(partes) > 2 else 12
+                except (ValueError, IndexError):
+                    erros.append(linha)
+                    continue
+                itens.append({'nome': partes[0][:120], 'media': round(media, 2), 'meses': meses})
+            conn.execute('INSERT INTO config_nacional (key, value) VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value=excluded.value',
+                         (f'base_importada_{ano}', json.dumps(itens, ensure_ascii=False)))
+            casadas = sum(1 for c in congs if _casar_importada(c['nome'], itens))
+            auditar(conn, 'carta.importar', f'Base das cartas {ano}: {len(itens)} linhas', depois=itens, cong_id=0)
+            flash(f'Lista guardada: {len(itens)} congregações. {casadas} já existem no sistema e aparecem com a média da planilha; '
+                  'as outras serão reconhecidas quando a congregação for cadastrada. Confira e use "Emitir as que faltam".'
+                  + (f' Linhas não entendidas: {"; ".join(erros)[:200]}' if erros else ''), 'success' if not erros else 'warning')
+            return redirect(url_for('nacional_cartas', ano=ano))
 
         if request.method == 'POST':
             acao = request.form.get('acao')
@@ -2559,7 +2618,7 @@ def nacional_cartas():
                     obs = request.form.get('observacao', '')[:300] or 'Emitida manualmente'
                 else:
                     p = proposta(cid)
-                    obs = 'Calculada pelo sistema'
+                    obs = 'Média da planilha (Análise de Rendimento)' if p.get('fonte') == 'planilha' else 'Calculada pelo sistema'
                 antes = conn.execute('SELECT * FROM compromissos WHERE cong_id=? AND ano=?', (cid, ano)).fetchone()
                 if acao == 'todas' and antes:
                     continue
@@ -2580,8 +2639,9 @@ def nacional_cartas():
         for c in congs:
             atual = conn.execute('SELECT * FROM compromissos WHERE cong_id=? AND ano=?', (c['id'], ano)).fetchone()
             linhas.append({'c': c, 'proposta': proposta(c['id']), 'atual': atual})
+        pendentes = [i for i in importada if not any(_casar_importada(c['nome'], [i]) for c in congs)]
     return render_template('nacional_cartas.html', cfg=get_cfg(), ano=ano, anos=ANOS, linhas=linhas, sm=sm,
-                           janela=janela)
+                           janela=janela, importada=importada, pendentes=pendentes)
 
 
 def _escada_dados(conn, ano):

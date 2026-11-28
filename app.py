@@ -254,6 +254,7 @@ def init_db():
         conn.execute("INSERT INTO config_nacional (key, value) VALUES ('mig_minimos_2026_11', '1')")
 
     # Colunas novas em bancos antigos
+    _add_col(conn, 'compromissos', 'pct_nacional', 'DOUBLE PRECISION' if db.IS_PG else 'REAL')   # escada 2027: % fixo do ano
     _add_col(conn, 'transacoes', 'origem', 'TEXT')
     _add_col(conn, 'transacoes', 'transferencia', 'INTEGER DEFAULT 0')
     _add_col(conn, 'transacoes', 'forma', 'TEXT')
@@ -1642,13 +1643,21 @@ def anexo_lancamento(tid):
 # ═════════════════════════════════════════════
 #  DÍZIMOS
 # ═════════════════════════════════════════════
+def nivelacao_vigente(conn, cid, ano):
+    """Se a carta do ano anterior tinha nivelação (para a trava da escada). None = sem carta."""
+    r = conn.execute('SELECT nivelacao FROM compromissos WHERE cong_id=? AND ano=?', (cid, ano - 1)).fetchone()
+    return None if not r else bool(r['nivelacao'])
+
+
 def compromisso_de(conn, cid, ano):
     c = conn.execute('SELECT * FROM compromissos WHERE cong_id=? AND ano=?', (cid, ano)).fetchone()
     if not c:
         return None
     return {'categoria': c['categoria'], 'nivelacao': bool(c['nivelacao']),
             'fundo_local_pct': int(c['fundo_local_pct']), 'betel': bool(c['betel']),
-            'confirmado': bool(c['confirmado_em']), 'id': c['id']}
+            'confirmado': bool(c['confirmado_em']), 'id': c['id'],
+            'pct_nacional': float(c['pct_nacional']) if c['pct_nacional'] else None,
+            'salario_minimo': float(c['salario_minimo'] or 0)}
 
 
 def liquidacao_por_mes(conn, cid, ano, meses=None):
@@ -1662,7 +1671,7 @@ def liquidacao_por_mes(conn, cid, ano, meses=None):
             continue
         liq = R.liquidar_dizimo(bruto, comp, regras_em(conn, f'{ano}-{R.mes_num(m):02d}-01'))
         out.append({'mes': m, 'bruto': liq['bruto'], 'dd': liq['dd'], 'niv': liq['niv'], 'betel': liq['betel'],
-                    'nac': round(liq['dd'] + liq['niv'] + liq['betel'], 2), 'fl': liq['fundo_local'], 'liq': liq['liquido']})
+                    'nac': round(liq['nac'], 2), 'fl': liq['fundo_local'], 'liq': liq['liquido']})
     return out
 
 
@@ -1698,8 +1707,9 @@ def dizimos():
             conn.insert('''INSERT INTO dizimos (cong_id,dizimo_bruto,pct_nacional,pct_fundo_local,valor_nacional,
                            valor_fundo_local,valor_liquido,mes,ano,data_registro,obs,usuario_id)
                            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
-                        (cid, bruto, reg['pct_dizimo_dizimos'] + (reg['pct_nivelacao'] if comp['nivelacao'] else 0),
-                         comp['fundo_local_pct'] / 100, liq['dd'] + liq['niv'] + liq['betel'], liq['fundo_local'],
+                        (cid, bruto, (comp['pct_nacional'] / 100) if comp.get('pct_nacional') else
+                         reg['pct_dizimo_dizimos'] + (reg['pct_nivelacao'] if comp['nivelacao'] else 0),
+                         comp['fundo_local_pct'] / 100, liq['nac'], liq['fundo_local'],
                          liq['liquido'], mes, ano, data_reg,
                          request.form.get('obs', '')[:300], session['user_id']))
         flash(f'Dízimo de {fmt_brl(bruto)} registrado em {mes}.', 'success')
@@ -1959,7 +1969,8 @@ def _carta_ctx(conn, cid, ano):
     if not c:
         return None
     dados = {'categoria': c['categoria'], 'nivelacao': bool(c['nivelacao']), 'fundo_local_pct': c['fundo_local_pct'],
-             'betel': bool(c['betel']), 'meses': c['meses'], 'media': c['media']}
+             'betel': bool(c['betel']), 'meses': c['meses'], 'media': c['media'],
+             'pct_nacional': float(c['pct_nacional']) if c['pct_nacional'] else None}
     cong = conn.execute('SELECT nome FROM congregacoes WHERE id=?', (cid,)).fetchone()
     p1, p2 = R.texto_carta(cong['nome'], ano, dados)
     conf = None
@@ -2177,23 +2188,23 @@ def configuracoes():
                         vals.append(0.0)
                 sm = regras_em(conn, f'{ano - 1}-12-31')['salario_minimo']
                 reg = regras_em(conn, f'{ano}-01-01')
-                p = R.carta_anual(vals, sm, reg)
+                p = R.carta_anual(vals, sm, reg, nivelacao_vigente(conn, cid, ano))
                 conn.execute('INSERT INTO config (cong_id, key, value) VALUES (?,?,?) '
                              'ON CONFLICT (cong_id, key) DO UPDATE SET value=excluded.value',
                              (cid, f'base_carta_{ano}', json.dumps(vals)))
                 obs = 'Confirmada pela Tesouraria Nacional' if papel == 'admin' else 'Calculada pelo cadastro da congregação'
                 # o pastor confirma; a Tesouraria Nacional (autoridade maior) também confirma ao salvar
                 conf_por = session['user_id'] if (tem_papel('pastor') or papel == 'admin') else None
-                conn.execute('''INSERT INTO compromissos (cong_id, ano, categoria, nivelacao, fundo_local_pct, betel, media, meses,
+                conn.execute('''INSERT INTO compromissos (cong_id, ano, categoria, nivelacao, fundo_local_pct, betel, media, meses, pct_nacional,
                                 salario_minimo, observacao, emitido_por, emitido_em, confirmado_por, confirmado_em)
-                                VALUES (?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,?,?)
+                                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,?,?)
                                 ON CONFLICT (cong_id, ano) DO UPDATE SET categoria=excluded.categoria, nivelacao=excluded.nivelacao,
                                 fundo_local_pct=excluded.fundo_local_pct, betel=excluded.betel, media=excluded.media,
-                                meses=excluded.meses, salario_minimo=excluded.salario_minimo, observacao=excluded.observacao,
+                                meses=excluded.meses, pct_nacional=excluded.pct_nacional, salario_minimo=excluded.salario_minimo, observacao=excluded.observacao,
                                 emitido_por=excluded.emitido_por, emitido_em=CURRENT_TIMESTAMP,
                                 confirmado_por=excluded.confirmado_por, confirmado_em=excluded.confirmado_em''',
                              (cid, ano, p['categoria'], int(p['nivelacao']), int(p['fundo_local_pct']), int(p['betel']),
-                              p['media'], p['meses'], sm, obs, session['user_id'],
+                              p['media'], p['meses'], p.get('pct_nacional'), sm, obs, session['user_id'],
                               conf_por, datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S') if conf_por else None))
                 auditar(conn, 'porcentagens.calcular', f'Classificação e liquidação {ano}',
                         antes=dict(atual) if atual else None, depois={k: p[k] for k in ('categoria', 'media', 'meses', 'nivelacao', 'fundo_local_pct', 'betel')})
@@ -2516,7 +2527,7 @@ def nacional_cartas():
                 t = conn.execute('SELECT COALESCE(SUM(dizimo_bruto),0) AS t FROM dizimos WHERE cong_id=? AND ano=? AND mes=?',
                                  (cid, a, MESES[m - 1])).fetchone()['t']
                 vals.append(float(t))
-            return R.carta_anual(vals, sm, reg)
+            return R.carta_anual(vals, sm, reg, nivelacao_vigente(conn, cid, ano))
 
         if request.method == 'POST':
             acao = request.form.get('acao')
@@ -2530,6 +2541,13 @@ def nacional_cartas():
                          'fundo_local_pct': max(0, min(30, int(request.form.get('fundo_local_pct') or 0))),
                          'betel': request.form.get('betel') == '1', 'media': float(request.form.get('media') or 0),
                          'meses': int(request.form.get('meses') or 0)}
+                    if 'escada_pct1' in reg:
+                        try:
+                            pn = float((request.form.get('pct_nacional') or '').replace(',', '.'))
+                        except ValueError:
+                            pn = None
+                        p['pct_nacional'] = round(max(10.0, min(35.0, pn)), 1) if pn else None
+                        p['nivelacao'] = bool(p['pct_nacional'] and p['pct_nacional'] > 10)
                     obs = request.form.get('observacao', '')[:300] or 'Emitida manualmente'
                 else:
                     p = proposta(cid)
@@ -2537,15 +2555,15 @@ def nacional_cartas():
                 antes = conn.execute('SELECT * FROM compromissos WHERE cong_id=? AND ano=?', (cid, ano)).fetchone()
                 if acao == 'todas' and antes:
                     continue
-                conn.execute('''INSERT INTO compromissos (cong_id, ano, categoria, nivelacao, fundo_local_pct, betel, media, meses,
+                conn.execute('''INSERT INTO compromissos (cong_id, ano, categoria, nivelacao, fundo_local_pct, betel, media, meses, pct_nacional,
                                 salario_minimo, observacao, emitido_por, emitido_em, confirmado_por, confirmado_em)
-                                VALUES (?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,NULL,NULL)
+                                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,NULL,NULL)
                                 ON CONFLICT (cong_id, ano) DO UPDATE SET categoria=excluded.categoria, nivelacao=excluded.nivelacao,
                                 fundo_local_pct=excluded.fundo_local_pct, betel=excluded.betel, media=excluded.media,
-                                meses=excluded.meses, salario_minimo=excluded.salario_minimo, observacao=excluded.observacao,
+                                meses=excluded.meses, pct_nacional=excluded.pct_nacional, salario_minimo=excluded.salario_minimo, observacao=excluded.observacao,
                                 emitido_por=excluded.emitido_por, emitido_em=CURRENT_TIMESTAMP, confirmado_por=NULL, confirmado_em=NULL''',
                              (cid, ano, p['categoria'], int(p['nivelacao']), int(p['fundo_local_pct']), int(p['betel']),
-                              p.get('media', 0), p.get('meses', 0), sm, obs, session['user_id']))
+                              p.get('media', 0), p.get('meses', 0), p.get('pct_nacional'), sm, obs, session['user_id']))
                 auditar(conn, 'carta.emitir', f'Carta anual {ano}', antes=dict(antes) if antes else None, depois=p, cong_id=cid)
             flash('Cartas emitidas. Os pastores precisam confirmar cada uma no sistema.', 'success')
             return redirect(url_for('nacional_cartas', ano=ano))

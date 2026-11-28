@@ -312,6 +312,17 @@ def test_recibo_configuracao_balanco_e_impressao(app):
     with appmod.get_db() as conn:
         c = conn.execute("SELECT * FROM compromissos WHERE ano=2027").fetchone()
         assert (c['categoria'], c['fundo_local_pct'], c['betel'], c['nivelacao']) == ('formada', 1, 1, 1) and c['confirmado_em']
+        # 2027 usa a escada: 2.500 (1,54 SM) dá 11,5% pela escada, mas a trava segura os 15% de hoje
+        assert c['pct_nacional'] == 15.0
+    # dízimo de janeiro/2027 liquidado com o % fixo do ano e a página do fechamento abre com a escada
+    tes.post('/dizimos', data={'dizimo_bruto': '2.000,00', 'mes': 'janeiro', 'ano': 2027, 'data_registro': '10/01/2027'})
+    with appmod.get_db() as conn:
+        d = conn.execute("SELECT * FROM dizimos WHERE ano=2027").fetchone()
+        assert abs(d['pct_nacional'] - 0.15) < 1e-9
+    fe = tes.get('/fechamento?ano=2027&mes=1').get_data(as_text=True)
+    assert 'escada 15,0%' in fe
+    with appmod.get_db() as conn:
+        conn.execute("DELETE FROM dizimos WHERE ano=2027")
     assert 'já foram confirmadas' in tes.post('/configuracoes', data=dados, follow_redirects=True).get_data(as_text=True)
     # lançamento com nome -> recibo com valor por extenso e nomes
     r = tes.post('/lancamentos', data={'livro': 'FundoLocal', 'tipo': 'Saída', 'item': 'Conta de Luz', 'valor': '1.250,50',
@@ -813,23 +824,32 @@ def test_minimos_para_todas():
 
 
 def test_escada_2027_planilha():
-    """Escada ajustada 10/15/20/30/35 com os números da planilha do Modelo de Contribuição 2027."""
-    reg = {'pct_dizimo_dizimos': 0.10, 'pct_nivelacao': 0.05, 'pct_betel': 0.04, 'fator_nivelacao': 1.25,
-           'fator_formacao': 1 / 3}
+    """Modelo 2027: escada 10/15/20/30/35 por faixas de SM sobre a média do ano anterior vira um % fixo do ano."""
+    reg = {k: v for k, v, _ in R.REGRAS_PADRAO}
     e = R.escada(8957.64, 1621, reg)
     assert (e['dd'], e['niv'], e['escada']) == (405.25, 1552.59, 1957.84)
-    c = R.carta_escada([8957.64] * 12, 1621, reg, reg, nivelacao_hoje=True)
-    assert c['paga'] == 1957.84 and c['betel_valor'] == 279.99 and c['fundo_local_pct'] == 4
-    assert c['fundo_local_valor'] == 268.79
-    # trava: Ceilândia pagaria menos pela escada pura, então fica no valor de hoje
-    t = R.carta_escada([3280.60] * 12, 1621, reg, reg, nivelacao_hoje=True)
-    assert t['travada'] and t['paga'] == t['paga_hoje'] and t['escada']['escada'] == 412.97
-    # sem trava vale a escada pura
-    s = R.carta_escada([3280.60] * 12, 1621, reg, dict(reg, escada_trava=0), nivelacao_hoje=True)
-    assert s['paga'] == 412.97
-    # acima do teto (10 SM): excedente 30/20/50
-    x = R.escada(108105, 1621, reg)
-    assert (x['escada'], x['exc_nacional'], x['exc_caixa'], x['exc_pastor']) == (4376.70, 45947.50, 18379.00, 27568.50)
-    # piso: entrada abaixo de 1 SM
-    m = R.carta_escada([1294.30] * 12, 1621, reg, reg, nivelacao_hoje=False)
-    assert m['falta_piso'] == 326.70 and m['paga'] == 129.43
+    vr = R.carta_anual([8957.64] * 12, 1621, reg, nivelacao_hoje=True)
+    assert vr['pct_nacional'] == 21.9 and not vr['travada'] and vr['fundo_local_pct'] == 4
+    # trava: Ceilândia pagaria 12,59% pela escada pura; com 15% hoje fica em 15%
+    ce = R.carta_anual([3280.60] * 12, 1621, reg, nivelacao_hoje=True)
+    assert ce['pct_nacional'] == 15.0 and ce['travada']
+    # Sorocaba paga 10% hoje (sem nivelação na carta): sobe para 11,4%
+    so = R.carta_anual([2255.10] * 12, 1621, reg, nivelacao_hoje=False)
+    assert so['pct_nacional'] == 11.4
+    # congregação nova: 10%
+    assert R.carta_anual([0] * 12, 1621, reg)['pct_nacional'] == 10.0
+    # sem as regras da escada (anos até 2026), nada muda
+    reg26 = {k: v for k, v, vig in R.REGRAS_PADRAO if vig < '2027'}
+    assert R.carta_anual([8957.64] * 12, 1621, reg26)['pct_nacional'] is None
+    # fechamento do mês: % fixo sobre a entrada do mês (outubro de Vila Ramos)
+    comp = dict(vr, salario_minimo=1621)
+    l = R.liquidar_dizimo(15394.60, comp, reg)
+    assert (l['dd'], l['niv']) == (1539.46, 1831.96)
+    assert round(l['dd'] + l['niv'] + l['betel'] + l['fundo_local'] + l['liquido'], 2) == 15394.60
+    # teto mensal de 10 SM: o excedente se divide 50% Nacional, 20% caixa, 30% pastor
+    x = R.liquidar_dizimo(108105, comp, reg)
+    assert x['teto'] == 16210 and x['exc_nacional'] == 45947.50 and x['exc_caixa'] == 18379.00
+    assert round(x['dd'] + x['niv'] + x['exc_nacional'] + x['betel'] + x['fundo_local'] + x['liquido'], 2) == 108105
+    # carta da escada (estimativa): mesma regra
+    c = R.carta_escada([8957.64] * 12, 1621, reg26, reg, nivelacao_hoje=True)
+    assert c['pct_nacional'] == 21.9 and c['paga'] == round(8957.64 * 0.219, 2)

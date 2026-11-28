@@ -36,12 +36,12 @@
           <td class="fw-semibold">{{ l.c['nome'] }}</td>
           <td class="text-end small">{{ p.media | brl }}<span class="d-block text-muted">{{ p.meses }} meses</span></td>
           <td class="small">
-            <b>{{ CATEGORIAS_CONG[p.categoria] }}</b> · fundo local {{ p.fundo_local_pct }}%
+            <b>{{ CATEGORIAS_CONG[p.categoria] }}</b>{% if p.pct_nacional %} · <b>Nacional {{ ('%.1f' % p.pct_nacional)|replace('.', ',') }}%</b>{% if p.travada %} <span class="text-warning-emphasis" title="A escada pura daria {{ ('%.2f' % p.pct_escada_puro)|replace('.', ',') }}%">(trava)</span>{% endif %}{% endif %} · fundo local {{ p.fundo_local_pct }}%
             {% if p.nivelacao %} · nivelação{% endif %}{% if p.betel %} · Betel{% endif %}
           </td>
           <td class="small">
             {% if a %}
-              <a href="{{ url_for('nacional_carta_ver', cid=l.c['id'], ano=ano) }}">{{ CATEGORIAS_CONG[a['categoria']] }} · {{ a['fundo_local_pct'] }}%</a>
+              <a href="{{ url_for('nacional_carta_ver', cid=l.c['id'], ano=ano) }}">{{ CATEGORIAS_CONG[a['categoria']] }}{% if a['pct_nacional'] %} · Nacional {{ ('%.1f' % a['pct_nacional'])|replace('.', ',') }}%{% endif %} · fundo {{ a['fundo_local_pct'] }}%</a>
               <span class="d-block {{ 'text-success' if a['confirmado_em'] else 'text-warning-emphasis' }}">{{ 'confirmada pelo pastor' if a['confirmado_em'] else 'aguardando o pastor' }}</span>
             {% else %}<span class="text-muted">não emitida</span>{% endif %}
           </td>
@@ -63,6 +63,7 @@
                       {% for k, v in CATEGORIAS_CONG.items() %}<option value="{{ k }}" {% if base['categoria'] == k %}selected{% endif %}>{{ v }}</option>{% endfor %}
                     </select>
                     <div class="row g-2 mb-2">
+                      {% if p.pct_nacional is not none %}<div class="col-12"><label class="form-label small">% à Tesouraria Nacional no ano (escada; mínimo 10)</label><input type="text" inputmode="decimal" name="pct_nacional" class="form-control form-control-sm" value="{{ (('%.1f' % (a['pct_nacional'] if a and a['pct_nacional'] else p.pct_nacional))|replace('.', ',')) }}"/></div>{% endif %}
                       <div class="col-4"><label class="form-label small">Fundo local %</label><input type="number" name="fundo_local_pct" min="0" max="30" class="form-control form-control-sm" value="{{ base['fundo_local_pct'] }}"/></div>
                       <div class="col-4"><label class="form-label small">Nivelação 5%</label><select name="nivelacao" class="form-select form-select-sm"><option value="1" {% if base['nivelacao'] %}selected{% endif %}>Sim</option><option value="0" {% if not base['nivelacao'] %}selected{% endif %}>Não</option></select></div>
                       <div class="col-4"><label class="form-label small">Betel 4%</label><select name="betel" class="form-select form-select-sm"><option value="1" {% if base['betel'] %}selected{% endif %}>Sim</option><option value="0" {% if not base['betel'] %}selected{% endif %}>Não</option></select></div>

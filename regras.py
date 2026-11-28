@@ -312,6 +312,13 @@ def fechar_mes(bruto, comp, envios, reg, mes=None):
         avisos.append(f"Fundo de investimento abaixo do mínimo de R$ {valor_txt} (obrigatório, com tolerância).")
     if bruto <= 0:
         avisos.append('Nenhum dízimo lançado neste mês.')
+    media = comp.get('media') or 0
+    if media > 0 and bruto > 2 * media:
+        avisos.append('Entrada de dízimos acima do dobro da média do ano anterior: a Tesouraria Nacional vai conferir com o extrato '
+                      'bancário. Anexe o extrato do mês.')
+    if liq.get('excedente'):
+        avisos.append('Entrada acima do teto do pastor (10 salários mínimos no mês): o excedente foi dividido em 30% pastor, '
+                      '20% caixa da congregação e 50% Fundo Nacional de obras novas.')
 
     return {
         'liquidacao': liq, 'nacional': nacional, 'distrital': distrital,
@@ -357,8 +364,8 @@ def texto_carta(nome_cong, ano, c):
               f", calculado pela escada de faixas de salário mínimo sobre a média do ano anterior: quem recebe mais contribui "
               f"mais e quem recebe menos contribui menos. A Nivelação forma o fundo que garante que nenhum pastor fique com "
               f"sustento abaixo de um salário mínimo. O teto do pastor é de 10 salários "
-              f"mínimos por mês, somados ao longo do ano: só quando o total do ano passar do teto acumulado, a parte que passar "
-              f"se divide em 30% para o pastor, 20% para a caixa da congregação e 50% para o Fundo Nacional de obras novas. Depois dos dízimos, envia 4% à Associação de Pastores Betel e faz o aporte de "
+              f"mínimos por mês: em qualquer mês em que a entrada passar desse valor, a parte que passar se divide em 30% para o "
+              f"pastor, 20% para a caixa da congregação e 50% para o Fundo Nacional de obras novas, sem crédito nem dívida entre os meses. Depois dos dízimos, envia 4% à Associação de Pastores Betel e faz o aporte de "
               f"{c['fundo_local_pct']}% ao fundo local. Os envios devem ser feitos até o dia 5 de cada mês.")
         return p1, p2
     p2 = (f"Após enviar o Dízimo dos Dízimos à Tesouraria Nacional, a congregação fará mensalmente o aporte de "
@@ -375,7 +382,7 @@ def lista_compromissos(c):
         if c['pct_nacional'] > 10:
             L.append(('Nivelação: fundo para que nenhum pastor fique abaixo de 1 salário mínimo', fmt(c['pct_nacional'] - 10)))
         L.append(('Total à Tesouraria Nacional (fixo no ano)', fmt(c['pct_nacional']) + ' da entrada do mês'))
-        L.append(('Acima do teto (10 salários mínimos por mês, somados no ano)', '30% pastor · 20% caixa · 50% Fundo Nacional'))
+        L.append(('Acima do teto do pastor (10 salários mínimos no mês)', '30% pastor · 20% caixa · 50% Fundo Nacional'))
     elif c['nivelacao']:
         L.append(('Nivelação (fundo nacional de nivelação)', '5%'))
     if c['betel']:

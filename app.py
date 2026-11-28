@@ -258,6 +258,7 @@ def init_db():
         conn.execute("INSERT INTO config_nacional (key, value) VALUES ('mig_minimos_2026_11', '1')")
 
     # Colunas novas em bancos antigos
+    _add_col(conn, 'dizimos', 'deposito', 'TEXT')   # onde o dízimo entrou: congregacao | dinheiro | pastor
     _add_col(conn, 'compromissos', 'pct_nacional', 'DOUBLE PRECISION' if db.IS_PG else 'REAL')   # escada 2027: % fixo do ano
     _add_col(conn, 'transacoes', 'origem', 'TEXT')
     _add_col(conn, 'transacoes', 'transferencia', 'INTEGER DEFAULT 0')
@@ -1661,7 +1662,12 @@ def compromisso_de(conn, cid, ano):
             'fundo_local_pct': int(c['fundo_local_pct']), 'betel': bool(c['betel']),
             'confirmado': bool(c['confirmado_em']), 'id': c['id'],
             'pct_nacional': float(c['pct_nacional']) if c['pct_nacional'] else None,
-            'salario_minimo': float(c['salario_minimo'] or 0)}
+            'salario_minimo': float(c['salario_minimo'] or 0), 'media': float(c['media'] or 0)}
+
+
+DEPOSITOS = {'congregacao': 'Conta da congregação', 'dinheiro': 'Dinheiro (depositar na conta da congregação na semana)',
+             'pastor': 'Conta pessoal do pastor (precisa transferir para a congregação)'}
+app.jinja_env.globals['DEPOSITOS'] = DEPOSITOS
 
 
 def totais_mensais(conn, cid, ano):
@@ -1672,9 +1678,8 @@ def totais_mensais(conn, cid, ano):
 
 
 def comp_do_mes(comp, totais, mes_idx):
-    """Escada 2027: o teto é acumulado no ano, então o cálculo do mês leva as entradas dos meses anteriores."""
-    if comp and comp.get('pct_nacional'):
-        return dict(comp, historico=totais[:mes_idx - 1])
+    """Escada 2027: teto de 10 SM MENSAL (decisão de 28/11/2026, revisada): cada mês se calcula sozinho,
+    sem crédito nem dívida de outros meses. (O cálculo acumulado existe em regras.py, mas não é usado.)"""
     return comp
 
 
@@ -1722,15 +1727,19 @@ def dizimos():
             comp = compromisso_de(conn, cid, ano) or {'categoria': 'nova', 'nivelacao': False, 'fundo_local_pct': 0, 'betel': False}
             reg = regras_em(conn, f'{ano}-{R.mes_num(mes):02d}-01')
             liq = R.liquidar_dizimo(bruto, comp, reg)
+            dep = request.form.get('deposito') if request.form.get('deposito') in DEPOSITOS else 'congregacao'
             conn.insert('''INSERT INTO dizimos (cong_id,dizimo_bruto,pct_nacional,pct_fundo_local,valor_nacional,
-                           valor_fundo_local,valor_liquido,mes,ano,data_registro,obs,usuario_id)
-                           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
+                           valor_fundo_local,valor_liquido,mes,ano,data_registro,obs,usuario_id,deposito)
+                           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                         (cid, bruto, (comp['pct_nacional'] / 100) if comp.get('pct_nacional') else
                          reg['pct_dizimo_dizimos'] + (reg['pct_nivelacao'] if comp['nivelacao'] else 0),
                          comp['fundo_local_pct'] / 100, liq['nac'], liq['fundo_local'],
                          liq['liquido'], mes, ano, data_reg,
-                         request.form.get('obs', '')[:300], session['user_id']))
+                         request.form.get('obs', '')[:300], session['user_id'], dep))
         flash(f'Dízimo de {fmt_brl(bruto)} registrado em {mes}.', 'success')
+        if dep == 'pastor':
+            flash('Este dízimo entrou na conta pessoal do pastor. Transfira o valor para a conta da congregação e guarde o '
+                  'comprovante: a Tesouraria Nacional vai ver este aviso no fechamento do mês.', 'warning')
         for a in avisos_data:
             flash(a, 'warning')
         return redirect(url_for('dizimos', ano=ano))
@@ -1781,6 +1790,11 @@ def calcular_mes(conn, cid, ano, mes):
     if not comp:
         return None, reg
     calc = R.fechar_mes(float(bruto), comp_do_mes(comp, totais_mensais(conn, cid, ano), mes), envios, reg, mes)
+    no_pastor = conn.execute("SELECT COUNT(*) AS n, COALESCE(SUM(dizimo_bruto),0) AS t FROM dizimos WHERE cong_id=? AND ano=? AND mes=? "
+                             "AND deposito='pastor'", (cid, ano, nome)).fetchone()
+    if no_pastor['n']:
+        calc['avisos'].append(f"{no_pastor['n']} dízimo(s), total de {fmt_brl(float(no_pastor['t']))}, entraram na conta pessoal do pastor: "
+                              "transferir para a conta da congregação e anexar o comprovante.")
     sem = R.MESES_SEMESTRAIS.get(mes)
     if sem:
         periodo = [MESES[m - 1] for m in range(R.INICIO_SEMESTRAL[sem], mes + 1)]

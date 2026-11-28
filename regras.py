@@ -136,7 +136,7 @@ def classificar(media, sm, fator_formacao):
     return 'projecao'
 
 
-def carta_anual(valores_mensais, sm, reg):
+def carta_anual(valores_mensais, sm, reg, nivelacao_hoje=None):
     """valores_mensais: dízimo bruto de cada mês da janela (0 = sem lançamento)."""
     vals = [v for v in valores_mensais if v and v > 0]
     total = soma(vals)
@@ -151,15 +151,36 @@ def carta_anual(valores_mensais, sm, reg):
     saldo = r2(media - dez)
     razao = saldo / sm if sm else 0.0
     fundo_local = max(1, int(razao))   # começa em 1% para todas e sobe com o SM
-    return {
+    out = {
         'total': r2(total), 'meses': n, 'media': r2(media), 'categoria': categoria,
         'nivelacao': nivelacao, 'dez': dez, 'saldo': saldo, 'razao': razao,
-        'fundo_local_pct': fundo_local, 'betel': True, 'sm': sm,
+        'fundo_local_pct': fundo_local, 'betel': True, 'sm': sm, 'pct_nacional': None,
     }
+    if 'escada_pct1' in reg:
+        # trava: compara com o que a congregação paga hoje (carta do ano anterior, se existir)
+        # (só conta a nivelação de hoje se a média ainda passa do limite: quem caiu não fica preso nos 15%)
+        out.update(pct_escada(media, sm, reg, nivelacao if nivelacao_hoje is None else (nivelacao_hoje and nivelacao), n))
+    return out
+
+
+def pct_escada(media, sm, reg, nivelacao_hoje, meses=1):
+    """% fixo do ano (modelo 2027): o % efetivo que a escada dá sobre a média, com 1 casa decimal.
+    Congregação nova: 10%. Com a trava, nunca abaixo do que pagava (10%, ou 15% com nivelação)."""
+    if not meses or media <= 0:
+        return {'pct_nacional': round(float(reg['pct_dizimo_dizimos']) * 100, 1), 'pct_escada_puro': None, 'travada': False}
+    e = escada(media, sm, reg)
+    puro = e['escada'] / min(float(media), e['teto']) * 100
+    hoje = (float(reg['pct_dizimo_dizimos']) + (float(reg['pct_nivelacao']) if nivelacao_hoje else 0)) * 100
+    trava = bool(int(reg.get('escada_trava', 1)))
+    pct = max(puro, hoje) if trava else puro
+    return {'pct_nacional': round(pct + 1e-9, 1), 'pct_escada_puro': round(puro, 2), 'travada': trava and hoje > puro,
+            'nivelacao': round(pct + 1e-9, 1) > float(reg['pct_dizimo_dizimos']) * 100}
 
 
 def liquidar_dizimo(bruto, comp, reg):
     """Divide o dízimo bruto do mês conforme os compromissos do ano. Contas em Decimal, centavo a centavo."""
+    if comp.get('pct_nacional'):
+        return liquidar_pct_fixo(bruto, comp, reg)
     b = centavos(bruto)
     dd = centavos(b * D(reg['pct_dizimo_dizimos']))
     niv = centavos(b * D(reg['pct_nivelacao'])) if comp['nivelacao'] else Decimal('0.00')
@@ -170,7 +191,38 @@ def liquidar_dizimo(bruto, comp, reg):
     fundo_local = centavos(base_fl * D(comp['fundo_local_pct']) / 100)
     liquido = b - dd - niv - betel - fundo_local
     return {k: float(v) for k, v in {'bruto': b, 'dd': dd, 'niv': niv, 'base_betel': base_betel, 'betel': betel,
-                                      'base_fl': base_fl, 'fundo_local': fundo_local, 'liquido': liquido}.items()}
+                                      'base_fl': base_fl, 'fundo_local': fundo_local, 'liquido': liquido,
+                                      'exc_nacional': 0, 'exc_caixa': 0, 'excedente': 0, 'teto': 0,
+                                      'nac': dd + niv + betel}.items()}
+
+
+def liquidar_pct_fixo(bruto, comp, reg):
+    """Modelo 2027: % fixo do ano (carta) sobre a entrada do mês até o teto (10 SM de referência).
+    Dízimo dos Dízimos = 10%; Nivelação = o resto do %. O que passa do teto no mês se divide
+    pastor / caixa da congregação / Fundo Nacional. Betel 4% e fundo local depois, como sempre."""
+    b = centavos(bruto)
+    sm = D(comp.get('salario_minimo') or reg['salario_minimo'])
+    lim = D(reg.get('escada_lim5', ESCADA_PADRAO[-1][0]))
+    teto = centavos(sm * lim)
+    base = min(b, teto)
+    excedente = b - base
+    pct = D(comp['pct_nacional']) / 100
+    nac_escada = centavos(base * pct)
+    dd = min(nac_escada, centavos(base * D(reg['pct_dizimo_dizimos'])))
+    niv = nac_escada - dd
+    exc_nac = centavos(excedente * D(reg.get('excedente_nacional', EXCEDENTE_PADRAO['nacional'])))
+    exc_caixa = centavos(excedente * D(reg.get('excedente_caixa', EXCEDENTE_PADRAO['caixa'])))
+    exc_pastor = excedente - exc_nac - exc_caixa
+    base_betel = base - nac_escada + exc_pastor
+    betel = centavos(base_betel * D(reg['pct_betel'])) if comp.get('betel', True) else Decimal('0.00')
+    base_fl = base_betel - betel
+    fl_pct = centavos(base_fl * D(comp['fundo_local_pct']) / 100)
+    liquido = base_fl - fl_pct
+    # a parte do excedente que fica na caixa da congregação entra junto no fundo local (dinheiro da congregação)
+    return {k: float(v) for k, v in {'bruto': b, 'dd': dd, 'niv': niv, 'base_betel': base_betel, 'betel': betel,
+                                      'base_fl': base_fl, 'fundo_local': fl_pct + exc_caixa, 'liquido': liquido,
+                                      'exc_nacional': exc_nac, 'exc_caixa': exc_caixa, 'excedente': excedente,
+                                      'teto': teto, 'nac': dd + niv + exc_nac + betel}.items()}
 
 
 # Ofertas semestrais: um departamento em maio, o outro em junho (julho fica para quem não
@@ -209,11 +261,16 @@ def fechar_mes(bruto, comp, envios, reg, mes=None):
     liq = liquidar_dizimo(bruto, comp, reg)
     somar = lambda itens: soma(envios.get(i, 0) for i in itens)
 
+    pctn = comp.get('pct_nacional')
+    pct_txt = lambda x: (f'{x:.1f}'.rstrip('0').rstrip('.').replace('.', ',') + '%')
     nacional = [
         {'chave': 'dd', 'rotulo': 'Dízimo dos Dízimos 10%', 'valor': liq['dd'], 'base': liq['bruto']},
-        {'chave': 'nivelacao', 'rotulo': 'Nivelação 5%', 'valor': liq['niv'],
-         'base': liq['bruto'] if comp['nivelacao'] else None},
+        {'chave': 'nivelacao', 'rotulo': (f'Nivelação {pct_txt(pctn - 10)} (escada {pct_txt(pctn)})' if pctn else 'Nivelação 5%'),
+         'valor': liq['niv'], 'base': liq['bruto'] if (comp['nivelacao'] or (pctn and pctn > 10)) else None},
     ]
+    if liq.get('exc_nacional'):
+        nacional.append({'chave': 'excedente', 'rotulo': 'Fundo Nacional — excedente acima do teto (obras novas)',
+                         'valor': liq['exc_nacional'], 'base': liq['excedente']})
     for chave, rotulo, itens in LINHAS_NACIONAL:
         nacional.append({'chave': chave, 'rotulo': rotulo, 'valor': somar(itens), 'base': None})
     nacional.insert(-1, {'chave': 'betel', 'rotulo': 'Associação de Pastores Betel 4%', 'valor': liq['betel'],
@@ -279,6 +336,16 @@ def texto_carta(nome_cong, ano, c):
         p1 = (f"{from_txt} e com base no estudo da tesouraria local de {c['meses']} meses, com média mensal de "
               f"dízimos de {brl(c['media'])}, a congregação de {nome_cong} fica classificada como "
               f"{CATEGORIAS[c['categoria']].upper()}.")
+    if c.get('pct_nacional'):
+        pct = f"{c['pct_nacional']:.1f}".replace('.', ',')
+        p2 = (f"Conforme o modelo de contribuição aprovado em assembleia, o envio mensal à Tesouraria Nacional em {ano} será de "
+              f"{pct}% da entrada de dízimos de cada mês (Dízimo dos Dízimos de 10% e Nivelação de {c['pct_nacional'] - 10:.1f}%)"
+              .replace('.', ',', 1) +
+              f", calculado pela escada de faixas de salário mínimo sobre a média do ano anterior. Acima do teto de 10 salários "
+              f"mínimos no mês, o excedente se divide em 30% para o pastor, 20% para a caixa da congregação e 50% para o Fundo "
+              f"Nacional de obras novas. Depois dos dízimos, envia 4% à Associação de Pastores Betel e faz o aporte de "
+              f"{c['fundo_local_pct']}% ao fundo local. Os envios devem ser feitos até o dia 5 de cada mês.")
+        return p1, p2
     p2 = (f"Após enviar o Dízimo dos Dízimos à Tesouraria Nacional, a congregação fará mensalmente o aporte de "
           f"{c['fundo_local_pct']}% da entrada de dízimos do mês ao fundo local, calculado à razão de 1% para cada "
           f"salário mínimo contido na média mensal do ano anterior, descontado o Dízimo dos Dízimos. "
@@ -288,7 +355,13 @@ def texto_carta(nome_cong, ano, c):
 
 def lista_compromissos(c):
     L = [('Dízimo dos Dízimos à Tesouraria Nacional', '10%')]
-    if c['nivelacao']:
+    if c.get('pct_nacional'):
+        fmt = lambda x: f'{x:.1f}'.replace('.', ',') + '%'
+        if c['pct_nacional'] > 10:
+            L.append(('Nivelação (escada por faixas de salário mínimo)', fmt(c['pct_nacional'] - 10)))
+        L.append(('Total à Tesouraria Nacional (fixo no ano)', fmt(c['pct_nacional']) + ' da entrada do mês'))
+        L.append(('Acima de 10 salários mínimos no mês', '30% pastor · 20% caixa · 50% Fundo Nacional'))
+    elif c['nivelacao']:
         L.append(('Nivelação (fundo nacional de nivelação)', '5%'))
     if c['betel']:
         L.append(('Associação de Pastores Betel', '4% do líquido'))
@@ -352,40 +425,30 @@ def escada(entrada, sm, reg):
 
 
 def carta_escada(valores_mensais, sm, reg_hoje, reg_novo, nivelacao_hoje=None):
-    """Responsabilidades do ano com a escada, a partir dos dízimos da janela da carta.
-    reg_hoje: regras atuais (para o 'paga hoje' e a trava); reg_novo: regras do ano da escada."""
+    """Responsabilidades do ano com o modelo 2027: % fixo do ano (escada sobre a média, com trava),
+    aplicado à média como estimativa mensal. reg_hoje: regras do ano anterior; reg_novo: regras do ano."""
     base = carta_anual(valores_mensais, sm, reg_hoje)
-    media = D(base['media'])
+    reg = dict(reg_hoje, **reg_novo)
+    niv_hoje = base['nivelacao'] if nivelacao_hoje is None else (nivelacao_hoje and base['nivelacao'])
     out = dict(base)
-    if base['categoria'] == 'nova' or media <= 0:
-        out.update({'nova': True, 'escada': None, 'paga_hoje': 0.0, 'paga': 0.0, 'dd': 0.0, 'niv': 0.0,
-                    'diferenca': 0.0, 'pct_efetivo': 10.0, 'betel_valor': 0.0, 'fundo_local_valor': 0.0,
-                    'pastor': 0.0, 'falta_piso': 0.0, 'travada': False})
-        return out
-    e = escada(media, sm, reg_novo)
+    out.update(pct_escada(base['media'], sm, reg, niv_hoje, base['meses']))
+    media = D(base['media'])
     hoje = centavos(media * D(reg_hoje['pct_dizimo_dizimos']))
-    # 'Paga hoje': a carta em vigor (se existir) diz se a congregação paga nivelação; senão, a regra atual.
-    if base['nivelacao'] if nivelacao_hoje is None else nivelacao_hoje:
+    if niv_hoje:
         hoje += centavos(media * D(reg_hoje['pct_nivelacao']))
-    trava = bool(int(reg_novo.get('escada_trava', 1)))
-    paga = D(e['escada'])
-    travada = trava and hoje > paga
-    if travada:
-        paga = hoje
-    dd = D(e['dd'])
-    niv = paga - dd
-    ate_teto = min(media, D(e['teto']))
-    base_betel = ate_teto - paga + D(e['exc_pastor'])
-    betel = centavos(base_betel * D(reg_novo.get('pct_betel', 0.04)))
-    base_fl = base_betel - betel
-    fundo = centavos(base_fl * D(base['fundo_local_pct']) / 100)
-    pastor = base_fl - fundo
-    falta_piso = max(Decimal(0), D(sm) - media)
-    out.update({'nova': False, 'escada': e, 'paga_hoje': float(hoje), 'paga': float(centavos(paga)),
-                'dd': float(dd), 'niv': float(centavos(niv)), 'diferenca': float(centavos(paga - hoje)),
-                'pct_efetivo': float(paga / ate_teto * 100), 'betel_valor': float(betel),
-                'fundo_local_valor': float(fundo), 'pastor': float(centavos(pastor)),
-                'falta_piso': float(centavos(falta_piso)), 'travada': travada})
+    if base['categoria'] == 'nova' or media <= 0:
+        out.update({'nova': True, 'escada': None, 'paga_hoje': 0.0, 'paga': 0.0, 'dd': 0.0, 'niv': 0.0, 'diferenca': 0.0,
+                    'pct_efetivo': out['pct_nacional'], 'betel_valor': 0.0, 'fundo_local_valor': 0.0, 'pastor': 0.0,
+                    'falta_piso': 0.0})
+        return out
+    comp = {'pct_nacional': out['pct_nacional'], 'fundo_local_pct': base['fundo_local_pct'], 'betel': True,
+            'salario_minimo': sm}
+    liq = liquidar_pct_fixo(media, comp, reg)
+    paga = D(liq['dd']) + D(liq['niv'])
+    out.update({'nova': False, 'escada': escada(media, sm, reg), 'paga_hoje': float(hoje), 'paga': float(paga),
+                'dd': liq['dd'], 'niv': liq['niv'], 'diferenca': float(centavos(paga - hoje)),
+                'pct_efetivo': out['pct_nacional'], 'betel_valor': liq['betel'], 'fundo_local_valor': liq['fundo_local'],
+                'pastor': liq['liquido'], 'falta_piso': float(centavos(max(Decimal(0), D(sm) - media)))})
     return out
 
 

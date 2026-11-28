@@ -9,7 +9,7 @@
     <p class="text-muted mb-0 small">
       Modelo aprovado em assembleia. Base: média dos dízimos de {{ MESES[janela[0][1] - 1] }}/{{ janela[0][0] }} a
       {{ MESES[janela[-1][1] - 1] }}/{{ janela[-1][0] }}, medida no salário mínimo de {{ sm | brl }}.
-      <b>Esta página só calcula:</b> não muda as cartas emitidas nem o fechamento dos meses.
+      A escada sobre a média dá o <b>% fixo do ano</b> de cada congregação (com a trava, nunca abaixo do que paga hoje). Esse % vai na carta anual (Cartas anuais → Emitir) e vale no fechamento de cada mês de {{ ano }}, com o teto de 10 SM conferido mês a mês. Esta página só mostra a simulação.
     </p>
   </div>
   <div class="d-flex gap-2 align-items-center">
@@ -76,7 +76,7 @@
     <table class="table mb-0 align-middle small">
       <thead><tr>
         <th>Congregação</th><th class="text-end">Média mensal</th><th class="text-end">Paga hoje</th><th class="text-end">Escada {{ ano }}</th>
-        <th class="text-end">Diferença</th><th class="text-end">% da entrada</th><th class="text-end">Dízimo dos Dízimos</th><th class="text-end">Nivelação</th>
+        <th class="text-end">Diferença</th><th class="text-end">% fixo do ano</th><th class="text-end">Dízimo dos Dízimos</th><th class="text-end">Nivelação</th>
         <th class="text-end">Betel</th><th class="text-end">Fundo local</th><th class="text-end">Fica p/ pastor</th><th class="text-end">Falta p/ 1 SM</th><th></th>
       </tr></thead>
       <tbody>

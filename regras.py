@@ -341,7 +341,9 @@ def texto_carta(nome_cong, ano, c):
         p2 = (f"Conforme o modelo de contribuição aprovado em assembleia, o envio mensal à Tesouraria Nacional em {ano} será de "
               f"{pct}% da entrada de dízimos de cada mês (Dízimo dos Dízimos de 10% e Nivelação de {c['pct_nacional'] - 10:.1f}%)"
               .replace('.', ',', 1) +
-              f", calculado pela escada de faixas de salário mínimo sobre a média do ano anterior. Acima do teto de 10 salários "
+              f", calculado pela escada de faixas de salário mínimo sobre a média do ano anterior: quem recebe mais contribui "
+              f"mais e quem recebe menos contribui menos. A Nivelação forma o fundo que garante que nenhum pastor fique com "
+              f"sustento abaixo de um salário mínimo. Acima do teto de 10 salários "
               f"mínimos no mês, o excedente se divide em 30% para o pastor, 20% para a caixa da congregação e 50% para o Fundo "
               f"Nacional de obras novas. Depois dos dízimos, envia 4% à Associação de Pastores Betel e faz o aporte de "
               f"{c['fundo_local_pct']}% ao fundo local. Os envios devem ser feitos até o dia 5 de cada mês.")
@@ -358,7 +360,7 @@ def lista_compromissos(c):
     if c.get('pct_nacional'):
         fmt = lambda x: f'{x:.1f}'.replace('.', ',') + '%'
         if c['pct_nacional'] > 10:
-            L.append(('Nivelação (escada por faixas de salário mínimo)', fmt(c['pct_nacional'] - 10)))
+            L.append(('Nivelação: fundo para que nenhum pastor fique abaixo de 1 salário mínimo', fmt(c['pct_nacional'] - 10)))
         L.append(('Total à Tesouraria Nacional (fixo no ano)', fmt(c['pct_nacional']) + ' da entrada do mês'))
         L.append(('Acima de 10 salários mínimos no mês', '30% pastor · 20% caixa · 50% Fundo Nacional'))
     elif c['nivelacao']:

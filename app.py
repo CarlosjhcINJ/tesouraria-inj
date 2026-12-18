@@ -2719,6 +2719,189 @@ def _escada_dados(conn, ano):
     return {'linhas': linhas, 'sm': sm, 'reg': reg_novo, 'janela': janela, 'faixas': R.faixas_escada(reg_novo), 'tot': tot}
 
 
+# ── Tesouraria Regional: planejamento do ano (sustento pastoral, orçamento) ──
+AUTO_REGIONAL = {'dd': 'Dízimo dos Dízimos das congregações', 'niv': 'Nivelação das congregações', 'betel': 'Betel (repasse)',
+                 'ajuda': 'Ajudas a pastores (piso de 1 SM)', 'aluguel': 'Aluguéis'}
+
+
+def _regional_cfg(conn, ano):
+    r = conn.execute('SELECT value FROM config_nacional WHERE key=?', (f'regional_{ano}',)).fetchone()
+    try:
+        d = json.loads(r['value']) if r else {}
+    except ValueError:
+        d = {}
+    d.setdefault('base', 'bruto')
+    d.setdefault('saldo_ini', 0)
+    d.setdefault('cg', {})
+    d.setdefault('lin', [])
+    d.setdefault('extras', [])
+    return d
+
+
+def _regional_gravar(conn, ano, d):
+    conn.execute('INSERT INTO config_nacional (key, value) VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value=excluded.value',
+                 (f'regional_{ano}', json.dumps(d, ensure_ascii=False)))
+
+
+def _regional_dados(conn, ano):
+    """Cada congregação com a entrada média da carta do ano e o que vai para a Regional, o fundo local e o pastor."""
+    sm = regras_em(conn, f'{ano - 1}-12-31')['salario_minimo']
+    reg = dict(regras_em(conn, f'{ano - 1}-12-31'), **regras_em(conn, f'{ano}-01-01'))
+    importada = base_importada(conn, ano)
+    congs = [c for c in conn.execute('SELECT * FROM congregacoes WHERE ativo=1 ORDER BY nome').fetchall()
+             if not ('vinculo_id' in c.keys() and c['vinculo_id'])]
+    rows = []
+    for c in congs:
+        comp = compromisso_de(conn, c['id'], ano)
+        media, pct, fl, fonte = 0.0, 10.0, 1, 'sem entrada'
+        if comp and comp.get('media'):
+            media, pct, fl, fonte = comp['media'], comp.get('pct_nacional') or 10.0, comp['fundo_local_pct'], 'carta'
+        else:
+            imp = _casar_importada(c['nome'], importada)
+            if imp and imp.get('media'):
+                ca = R.carta_anual([float(imp['media'])] * 12, sm, reg)
+                media, pct, fl, fonte = float(imp['media']), ca.get('pct_nacional') or 10.0, ca['fundo_local_pct'], 'planilha'
+        l = {'dd': 0, 'niv': 0, 'betel': 0, 'fundo_local': 0, 'liquido': 0}
+        if media:
+            l = R.liquidar_dizimo(media, {'categoria': 'formada', 'pct_nacional': pct, 'fundo_local_pct': fl, 'nivelacao': pct > 10,
+                                          'betel': True, 'salario_minimo': sm}, reg)
+        rows.append({'chave': f"c{c['id']}", 'nome': c['nome'], 'media': round(media, 2), 'pct': pct, 'fl': fl, 'fonte': fonte,
+                     'dd': l['dd'], 'niv': l['niv'], 'betel': l['betel'], 'fundo_local': l['fundo_local'], 'liq': l['liquido'],
+                     'nova': not media})
+    cfg = _regional_cfg(conn, ano)
+    for nome in cfg['extras']:
+        rows.append({'chave': 'x:' + nome, 'nome': nome, 'media': 0, 'pct': 10.0, 'fl': 1, 'fonte': 'não cadastrada', 'dd': 0, 'niv': 0,
+                     'betel': 0, 'fundo_local': 0, 'liq': 0, 'nova': True})
+    return {'sm': sm, 'rows': rows, 'cfg': cfg, 'ano': ano}
+
+
+@app.route('/nacional/regional')
+@papel_required('admin')
+def nacional_regional():
+    ano = ano_arg(max(2027, date.today().year + (1 if date.today().month >= 11 else 0)))
+    with get_db() as conn:
+        dados = _regional_dados(conn, ano)
+    return render_template('nacional_regional.html', cfg=get_cfg(), ano=ano, anos=ANOS, dados=dados, auto_nomes=AUTO_REGIONAL)
+
+
+@app.route('/nacional/regional/dados')
+@papel_required('admin')
+def nacional_regional_json():
+    ano = ano_arg(2027)
+    with get_db() as conn:
+        return jsonify(_regional_cfg(conn, ano))
+
+
+@app.route('/nacional/regional/salvar', methods=['POST'])
+@papel_required('admin')
+def nacional_regional_salvar():
+    """Grava um campo editado no painel. Corpo JSON: {ano, campo, chave, f, valor}."""
+    req = request.get_json(silent=True) or {}
+    try:
+        ano = int(req.get('ano'))
+        campo = req.get('campo')
+        valor = req.get('valor')
+        with get_db() as conn:
+            d = _regional_cfg(conn, ano)
+            antes = json.dumps(d, ensure_ascii=False)
+            if campo == 'base':
+                d['base'] = 'liquido' if valor == 'liquido' else 'bruto'
+            elif campo == 'saldo_ini':
+                d['saldo_ini'] = round(float(valor), 2)
+            elif campo == 'cg':
+                f = req.get('f')
+                if f not in ('hoje', 'aj', 'al', 'ini'):
+                    abort(400)
+                v = float(valor)
+                v = max(1, min(12, int(round(v)))) if f == 'ini' else round(max(0.0, v), 2)
+                d['cg'].setdefault(str(req.get('chave'))[:140], {})[f] = v
+            elif campo == 'lin':
+                i = int(req.get('chave'))
+                if not 0 <= i < len(d['lin']) or d['lin'][i].get('auto'):
+                    abort(400)
+                d['lin'][i]['v'] = round(float(valor), 2)
+            else:
+                abort(400)
+            _regional_gravar(conn, ano, d)
+            auditar(conn, 'regional.editar', f'Tesouraria Regional {ano}: {campo} {req.get("chave") or ""} {req.get("f") or ""} = {valor}',
+                    antes=json.loads(antes), depois=d, cong_id=0)
+        return jsonify(d)
+    except (TypeError, ValueError):
+        abort(400)
+
+
+def _ler_valor(t):
+    t = (t or '').strip()
+    if not t or t in ('-', '–'):
+        return 0.0
+    return parse_valor(t)
+
+
+@app.route('/nacional/regional/importar', methods=['POST'])
+@papel_required('admin')
+def nacional_regional_importar():
+    """Importa as linhas do orçamento e/ou as ajudas e aluguéis por congregação (colar da planilha)."""
+    ano = int(request.form.get('ano') or 2027)
+    erros = []
+    with get_db() as conn:
+        d = _regional_cfg(conn, ano)
+        antes = json.loads(json.dumps(d))
+        orc = (request.form.get('orcamento') or '').strip()
+        if orc:
+            lin = []
+            for linha in orc.splitlines():
+                p = [x.strip() for x in re.split(r'[;\t|]', linha)]
+                if len(p) < 6 or p[0].upper() not in ('E', 'S'):
+                    if linha.strip():
+                        erros.append(linha)
+                    continue
+                try:
+                    auto = p[6].lower() if len(p) > 6 and p[6].lower() in AUTO_REGIONAL else ''
+                    v = _ler_valor(p[5])
+                    lin.append({'t': p[0].lower(), 'n': p[1][:8], 'g': p[2][:80], 'item': p[3][:120], 'fech': _ler_valor(p[4]),
+                                'orc': v, 'v': v, 'auto': auto})
+                except ValueError:
+                    erros.append(linha)
+            if lin:
+                d['lin'] = lin
+        sus = (request.form.get('sustento') or '').strip()
+        if sus:
+            dados = _regional_dados(conn, ano)
+            regs = [r for r in dados['rows'] if not r['chave'].startswith('x:')]
+            extras = []
+            for linha in sus.splitlines():
+                p = [x.strip() for x in re.split(r'[;\t|]', linha)]
+                if len(p) < 3 or not p[0]:
+                    if linha.strip():
+                        erros.append(linha)
+                    continue
+                try:
+                    item = {'hoje': _ler_valor(p[1]), 'al': _ler_valor(p[2])}
+                    if len(p) > 3 and p[3]:
+                        item['aj'] = _ler_valor(p[3])
+                    if len(p) > 4 and p[4]:
+                        item['ini'] = max(1, min(12, int(float(p[4]))))
+                except ValueError:
+                    erros.append(linha)
+                    continue
+                alvo = next((r for r in regs if _casar_importada(r['nome'], [{'nome': p[0]}])), None)
+                chave = alvo['chave'] if alvo else 'x:' + p[0][:120]
+                if not alvo:
+                    extras.append(p[0][:120])
+                d['cg'][chave] = item
+            d['extras'] = extras
+        if request.form.get('saldo_ini'):
+            try:
+                d['saldo_ini'] = _ler_valor(request.form.get('saldo_ini'))
+            except ValueError:
+                erros.append('saldo inicial')
+        _regional_gravar(conn, ano, d)
+        auditar(conn, 'regional.importar', f'Tesouraria Regional {ano}: importação', antes=antes, depois=d, cong_id=0)
+    flash('Dados importados.' + (f' Linhas não entendidas: {"; ".join(erros)[:300]}' if erros else ''),
+          'warning' if erros else 'success')
+    return redirect(url_for('nacional_regional', ano=ano))
+
+
 @app.route('/nacional/escada')
 @papel_required('admin', 'supervisor')
 def nacional_escada():

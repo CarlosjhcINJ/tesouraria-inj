@@ -921,3 +921,34 @@ def test_pastor_auxiliar(app):
     html = adm.get(f'/nacional/carta/{aux}/2027').get_data(as_text=True)
     assert 'PASTOR AUXILIAR' in html and 'Betel' in html
     assert f'/nacional/escada/{aux}/2027' not in adm.get('/nacional/escada?ano=2027').get_data(as_text=True)
+
+
+def test_tesouraria_regional(app):
+    adm = entrar(app, 'nacional', 'senha-forte-123')
+    assert adm.get('/nacional/regional?ano=2027').status_code == 200
+    with appmod.get_db() as conn:
+        nome = conn.execute('SELECT nome FROM congregacoes WHERE ativo=1 ORDER BY id LIMIT 1').fetchone()['nome']
+    orc = 'E; 1; Dízimos; Dízimos das congregações; 69471,25; 64000,00; dd\nE; 5; Ofertas; Oferta missionária; 70531,38; 63500,00\n' \
+          'S; 2; Sustento; Ajuda eclesiástica; 0; 61512,00; ajuda\nS; 7; Administração; Gastos administrativos; 2040; 1500\nlinha ruim'
+    sus = f'{nome}; 450; 1200,00; ; 3\nObra de Teste Nova; 0; 500; 500; 7'
+    r = adm.post('/nacional/regional/importar', data={'ano': 2027, 'orcamento': orc, 'sustento': sus, 'saldo_ini': '15000,00'})
+    assert r.status_code == 302
+    d = adm.get('/nacional/regional/dados?ano=2027').get_json()
+    assert len(d['lin']) == 4 and d['lin'][0]['auto'] == 'dd' and d['saldo_ini'] == 15000
+    assert d['extras'] == ['Obra de Teste Nova'] and d['cg']['x:Obra de Teste Nova']['ini'] == 7
+    assert any(v.get('al') == 1200 and v.get('ini') == 3 for k, v in d['cg'].items() if k.startswith('c'))
+    html = adm.get('/nacional/regional?ano=2027').get_data(as_text=True)
+    assert 'Obra de Teste Nova' in html and 'Tesouraria Regional 2027' in html
+    # editar: linha calculada não aceita valor; linha comum aceita
+    assert adm.post('/nacional/regional/salvar', json={'ano': 2027, 'campo': 'lin', 'chave': 0, 'valor': 1}).status_code == 400
+    d = adm.post('/nacional/regional/salvar', json={'ano': 2027, 'campo': 'lin', 'chave': 3, 'valor': 1800}).get_json()
+    assert d['lin'][3]['v'] == 1800
+    d = adm.post('/nacional/regional/salvar', json={'ano': 2027, 'campo': 'cg', 'chave': 'x:Obra de Teste Nova', 'f': 'ini', 'valor': 15}).get_json()
+    assert d['cg']['x:Obra de Teste Nova']['ini'] == 12
+    d = adm.post('/nacional/regional/salvar', json={'ano': 2027, 'campo': 'base', 'valor': 'liquido'}).get_json()
+    assert d['base'] == 'liquido'
+    # tesoureiro de congregação não vê
+    anon = app.test_client()
+    assert anon.get('/nacional/regional').status_code in (302, 403)
+    with appmod.get_db() as conn:
+        conn.execute("DELETE FROM config_nacional WHERE key='regional_2027'")

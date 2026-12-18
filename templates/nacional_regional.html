@@ -1,0 +1,226 @@
+{% extends 'base.html' %}
+{% block title %}Tesouraria Regional {{ ano }} — Tesouraria INJ{% endblock %}
+{% block breadcrumb %}<li class="breadcrumb-item active">Tesouraria Regional {{ ano }}</li>{% endblock %}
+{% block head %}
+<style>
+.rg{--navy:#205968;--navy2:#366091;--soft:#eaf1f4;--line:#dde3ec;--mut:#5d6a80;--ok:#1f7a45;--okbg:#e3f3e9;--bad:#b42318;--badbg:#fdecea;--warn:#8a5a00;--warnbg:#fff4d6;--inp:#fffbe6}
+.rg .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.rg .kpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px}
+.rg .kpi span{display:block;font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--mut);font-weight:700}
+.rg .kpi b{display:block;font-size:24px;color:var(--navy);font-variant-numeric:tabular-nums}
+.rg .kpi small{color:var(--mut)}
+.rg .bloco{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0}
+.rg h2{font-size:18px;margin:0 0 6px;color:var(--navy);font-weight:700}
+.rg .mut{color:var(--mut);font-size:13.5px}
+.rg .tw{overflow-x:auto}
+.rg table{border-collapse:collapse;width:100%;font-size:13.5px;font-variant-numeric:tabular-nums}
+.rg th{text-align:left;font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.03em;border-bottom:2px solid var(--line);padding:6px;white-space:nowrap}
+.rg td{border-bottom:1px solid var(--line);padding:5px 6px;white-space:nowrap}
+.rg td.n,.rg th.n{text-align:right}
+.rg tr.grp td{background:var(--soft);font-weight:700;color:var(--navy)}
+.rg tr.tot td{font-weight:700;border-top:2px solid var(--line)}
+.rg tr.auto td:first-child{border-left:3px solid var(--navy2)}
+.rg input.v{width:92px;text-align:right;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--inp)}
+.rg input.m{width:52px}
+.rg .tag{display:inline-block;font-size:11.5px;font-weight:700;padding:1px 7px;border-radius:999px}
+.rg .ok{background:var(--okbg);color:var(--ok)}.rg .bad{background:var(--badbg);color:var(--bad)}.rg .warn{background:var(--warnbg);color:var(--warn)}
+.rg .pos{color:var(--ok)}.rg .neg{color:var(--bad)}
+.rg .seg .btn[aria-pressed=true]{background:var(--navy);color:#fff;border-color:var(--navy)}
+.rg .abas .btn[aria-pressed=true]{background:var(--navy);color:#fff;border-color:var(--navy)}
+.rg section{display:none}.rg section.on{display:block}
+.rg ul.al li{margin:4px 0}
+.rg .leg{display:flex;gap:14px;font-size:13px;color:var(--mut)}.rg .leg i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+@media (max-width:760px){.rg .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.rg .kpi b{font-size:20px}}
+</style>
+{% endblock %}
+{% block content %}
+<div class="rg">
+<div class="d-flex align-items-start justify-content-between flex-wrap gap-2 mb-2">
+  <div>
+    <h1 class="page-title">Tesouraria Regional {{ ano }}</h1>
+    <p class="text-muted small mb-1">Sustento pastoral, envios das congregações e orçamento do ano num só lugar. Campos amarelos são editáveis e ficam salvos para todos os administradores. Linhas azuis são calculadas pelas cartas e pelo sustento.</p>
+    <span id="sync" class="tag ok">Salvo</span>
+  </div>
+  <form class="d-flex gap-2 align-items-center">
+    <label class="small fw-semibold mb-0">Ano:</label>
+    <select name="ano" class="form-select form-select-sm" style="width:90px" onchange="this.form.submit()">
+      {% for a in anos if a >= 2027 %}<option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>{% endfor %}
+    </select>
+  </form>
+</div>
+
+<div class="abas d-flex flex-wrap gap-2 my-2" id="abas">
+  <button class="btn btn-sm btn-outline-secondary" data-t="resumo" aria-pressed="true">Resumo</button>
+  <button class="btn btn-sm btn-outline-secondary" data-t="sustento">Sustento pastoral</button>
+  <button class="btn btn-sm btn-outline-secondary" data-t="cong">Envios das congregações</button>
+  <button class="btn btn-sm btn-outline-secondary" data-t="orc">Orçamento</button>
+  <button class="btn btn-sm btn-outline-secondary" data-t="imp">Importar dados</button>
+</div>
+
+<section id="resumo" class="on">
+  <div class="kpis" id="kpis"></div>
+  <div class="bloco"><div class="d-flex justify-content-between flex-wrap gap-2"><h2>Mês a mês</h2>
+    <label class="mut">Saldo inicial do ano <input class="v" id="saldoIni"></label></div>
+    <div id="chart"></div>
+    <div class="leg"><span><i style="background:#366091"></i>Entradas</span><span><i style="background:#d9822b"></i>Saídas</span><span><i style="background:#1f7a45"></i>Saldo acumulado</span></div>
+  </div>
+  <div class="bloco"><h2>Linhas calculadas</h2><p class="mut">Comparação entre o valor importado do orçamento e o valor calculado pelas cartas e pelo sustento pastoral.</p>
+    <div class="tw"><table id="tDif"></table></div></div>
+  <div class="bloco"><h2>Pontos de atenção</h2><ul class="al mb-0" id="alertas"></ul></div>
+</section>
+
+<section id="sustento">
+  <div class="bloco"><h2>Sustento pastoral e piso de 1 salário mínimo</h2>
+    <p class="mut">Entrada média = a da carta do ano. Salário mínimo de referência: <b>{{ dados.sm | brl }}</b>. Visível só para a Tesouraria (administradores).</p>
+    <div class="d-flex flex-wrap gap-2 align-items-center mb-2"><span class="mut">O piso de 1 SM se mede sobre:</span>
+      <div class="seg btn-group btn-group-sm" id="segBase"><button class="btn btn-outline-secondary" data-b="bruto">Entrada bruta</button><button class="btn btn-outline-secondary" data-b="liquido">O que fica para o pastor</button></div></div>
+    <div class="tw"><table id="tSus"></table></div>
+    <p class="mut mt-2 mb-0">“Complemento” = o que falta para 1 SM. “Ajuda no ano” começa igual ao complemento; um valor digitado fica valendo. “Início” = mês em que a ajuda e o aluguel começam.</p>
+  </div>
+</section>
+
+<section id="cong">
+  <div class="bloco"><h2>O que cada congregação envia à Regional</h2>
+    <p class="mut">Um mês com a entrada igual à média da carta. O Betel entra e sai (repasse).</p>
+    <div class="tw"><table id="tCong"></table></div></div>
+</section>
+
+<section id="orc">
+  <div class="bloco"><h2>Orçamento {{ ano }}</h2>
+    <p class="mut">“Importado” = valor que veio da planilha. “No ano” = linhas azuis calculadas aqui; as demais podem ser ajustadas.</p>
+    <div class="tw"><table id="tOrc"></table></div></div>
+</section>
+
+<section id="imp">
+  <div class="bloco"><h2>Importar dados</h2>
+    <p class="mut">Cole as linhas e clique em Importar. Cada parte é opcional: o que ficar em branco não muda.</p>
+    <form method="post" action="{{ url_for('nacional_regional_importar') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="ano" value="{{ ano }}">
+      <label class="form-label fw-semibold small">Orçamento — uma linha por item: E ou S; nº; grupo; item; fechamento ano anterior; orçamento do ano; [dd|niv|betel|ajuda|aluguel para linha calculada]</label>
+      <textarea name="orcamento" class="form-control form-control-sm mb-3" rows="5" placeholder="E; 5; Ofertas; Oferta missionária; 70531,38; 63500,00"></textarea>
+      <label class="form-label fw-semibold small">Sustento — uma linha por congregação: nome; ajuda de hoje; aluguel; [ajuda no ano]; [mês de início]</label>
+      <textarea name="sustento" class="form-control form-control-sm mb-3" rows="5" placeholder="Campinas; 0; 1200,00"></textarea>
+      <label class="form-label fw-semibold small">Saldo inicial do ano</label>
+      <input name="saldo_ini" class="form-control form-control-sm mb-3" style="max-width:180px" placeholder="15000,00">
+      <button class="btn btn-primary btn-sm">Importar</button>
+    </form>
+    <p class="mut mt-2 mb-0">Congregações do sustento que não estão cadastradas no sistema (obras novas) aparecem na lista como “não cadastrada”.</p>
+  </div>
+</section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+{
+const D = {{ dados | tojson }};
+const ANO = {{ ano }}, SM = D.sm, CSRF = {{ csrf_token() | tojson }}, URL_SALVAR = {{ url_for('nacional_regional_salvar') | tojson }}, URL_DADOS = {{ url_for('nacional_regional_json', ano=ano) | tojson }};
+const AUTO_NOMES = {{ auto_nomes | tojson }};
+const MESES = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+const esc = t => String(t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = v => (v < 0 ? '-' : '') + 'R$ ' + Math.abs(v).toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const f0 = v => (v < 0 ? '-' : '') + 'R$ ' + Math.abs(Math.round(v)).toLocaleString('pt-BR');
+const pc = v => Number(v).toLocaleString('pt-BR', {maximumFractionDigits: 1}) + '%';
+const c2 = v => Math.round(v * 100 + 1e-9) / 100;
+const parse = s => { s = String(s).replace(/[^0-9,.-]/g, ''); if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.'); const n = parseFloat(s); return isNaN(n) ? 0 : n; };
+const br = v => Number(v).toFixed(2).replace('.', ',');
+let cfg = D.cfg, aba = 'resumo';
+try { aba = localStorage.getItem('rg_aba') || 'resumo'; } catch (e) {}
+
+function cg(r) {
+  const o = cfg.cg[r.chave] || {};
+  const falta = r.nova ? 0 : Math.max(0, c2(SM - (cfg.base === 'bruto' ? r.media : r.liq)));
+  const hoje = o.hoje || 0;
+  const aj = o.aj != null ? o.aj : (r.nova ? 0 : falta);
+  const al = o.al || 0, ini = o.ini || 1;
+  return {...r, falta, hoje, aj, al, ini, meses: 13 - ini};
+}
+function calc() {
+  const rows = D.rows.map(cg);
+  const s = {dd: 0, niv: 0, betel: 0, aj: 0, al: 0, ajM: Array(12).fill(0), alM: Array(12).fill(0)};
+  rows.forEach(r => { s.dd += r.dd * 12; s.niv += r.niv * 12; s.betel += r.betel * 12;
+    for (let i = r.ini - 1; i < 12; i++) { s.ajM[i] += r.aj; s.alM[i] += r.al; }
+    s.aj += r.aj * r.meses; s.al += r.al * r.meses; });
+  const AUTO = {dd: s.dd, niv: s.niv, betel: s.betel, ajuda: s.aj, aluguel: s.al};
+  const lin = cfg.lin.map((l, i) => ({...l, i, v: l.auto ? AUTO[l.auto] : l.v}));
+  const E = lin.filter(l => l.t === 'e').reduce((a, l) => a + l.v, 0), S = lin.filter(l => l.t === 's').reduce((a, l) => a + l.v, 0);
+  const em = Array(12).fill(0), sm = Array(12).fill(0);
+  lin.forEach(l => { for (let i = 0; i < 12; i++) { let v = l.v / 12; if (l.auto === 'ajuda') v = s.ajM[i]; if (l.auto === 'aluguel') v = s.alM[i]; (l.t === 'e' ? em : sm)[i] += v; } });
+  return {rows, s, lin, E, S, em, sm, AUTO};
+}
+let R;
+function render() { R = calc(); document.getElementById('saldoIni').value = br(cfg.saldo_ini || 0);
+  rKpi(); rChart(); rDif(); rAl(); rSus(); rCong(); rOrc(); }
+function rKpi() { const res = R.E - R.S, fim = (cfg.saldo_ini || 0) + res;
+  const k = [['Entradas', f0(R.E), 'com Betel (repasse)'], ['Saídas', f0(R.S), 'com Betel (repasse)'],
+    ['Resultado do ano', `<em class="${res < 0 ? 'neg' : 'pos'}" style="font-style:normal">${f0(res)}</em>`, res < 0 ? 'falta dinheiro' : 'sobra'],
+    ['Saldo no fim do ano', `<em class="${fim < 0 ? 'neg' : 'pos'}" style="font-style:normal">${f0(fim)}</em>`, 'saldo inicial + resultado']];
+  document.getElementById('kpis').innerHTML = k.map(x => `<div class="kpi"><span>${x[0]}</span><b>${x[1]}</b><small>${x[2]}</small></div>`).join(''); }
+function rChart() { const el = document.getElementById('chart'); if (!cfg.lin.length) { el.innerHTML = '<p class="mut">Importe o orçamento (aba Importar dados) para ver o mês a mês.</p>'; return; }
+  const W = 1000, H = 240, P = 34; let acc = cfg.saldo_ini || 0; const ac = R.em.map((e, i) => acc += e - R.sm[i]);
+  const mx = Math.max(...R.em, ...R.sm, ...ac.map(Math.abs), 1) * 1.1; const y = v => H - P - (v / mx) * (H - 2 * P); const bw = (W - 2 * P) / 12; let g = '';
+  for (let i = 0; i < 12; i++) { const x = P + i * bw;
+    g += `<rect x="${x + 6}" y="${y(R.em[i])}" width="${bw / 2 - 8}" height="${Math.max(0, y(0) - y(R.em[i]))}" rx="3" fill="#366091"><title>${MESES[i]} · entradas ${fmt(R.em[i])}</title></rect>`;
+    g += `<rect x="${x + bw / 2 + 2}" y="${y(R.sm[i])}" width="${bw / 2 - 8}" height="${Math.max(0, y(0) - y(R.sm[i]))}" rx="3" fill="#d9822b"><title>${MESES[i]} · saídas ${fmt(R.sm[i])}</title></rect>`;
+    g += `<text x="${x + bw / 2}" y="${H - 10}" text-anchor="middle" font-size="12" fill="#5d6a80">${MESES[i]}</text>`; }
+  g += `<polyline points="${ac.map((v, i) => `${P + i * bw + bw / 2},${y(v)}`).join(' ')}" fill="none" stroke="#1f7a45" stroke-width="2.5"/>` +
+    ac.map((v, i) => `<circle cx="${P + i * bw + bw / 2}" cy="${y(v)}" r="4" fill="#1f7a45"><title>${MESES[i]} · saldo ${fmt(v)}</title></circle>`).join('');
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto" role="img" aria-label="Entradas, saídas e saldo por mês">${g}</svg>`; }
+function rDif() { const L = R.lin.filter(l => l.auto);
+  document.getElementById('tDif').innerHTML = '<tr><th>Linha</th><th class="n">Importado</th><th class="n">Calculado</th><th class="n">Diferença</th></tr>' +
+    (L.length ? L.map(l => { const d = l.v - l.orc; return `<tr class="auto"><td>${l.t === 'e' ? 'Entrada' : 'Saída'} · ${esc(l.item)}</td><td class="n">${f0(l.orc)}</td><td class="n"><b>${f0(l.v)}</b></td><td class="n ${(l.t === 'e') === (d >= 0) ? 'pos' : 'neg'}">${d >= 0 ? '+' : ''}${f0(d)}</td></tr>`; }).join('')
+      : '<tr><td colspan="4" class="mut">Sem orçamento importado.</td></tr>'); }
+function rAl() { const a = []; const res = R.E - R.S;
+  if (cfg.lin.length) a.push(res < 0 ? `<span class="tag bad">Falta</span> O ano fecha com ${f0(res)}. Ajuste saídas, adie obras novas (mês de início) ou reveja ajudas.` : `<span class="tag ok">Fecha</span> O ano fecha com sobra de ${f0(res)}.`);
+  const sem = R.rows.filter(r => !r.nova && r.fonte !== 'carta'); if (sem.length) a.push(`<span class="tag warn">Carta</span> ${sem.length > 4 ? sem.length + ' congregações' : sem.map(r => esc(r.nome)).join(', ')} ainda sem carta ${ANO} emitida no sistema: a média vem da planilha importada (Cartas anuais).`);
+  R.rows.filter(r => !r.nova && r.falta === 0 && r.hoje > 0).forEach(r => a.push(`<span class="tag warn">Decidir</span> ${esc(r.nome)} recebe ajuda hoje (${f0(r.hoje)}), mas a entrada já passa de 1 SM.`));
+  R.rows.filter(r => !r.nova && r.hoje > 0 && r.falta > 0 && Math.abs(r.hoje - r.falta) > 1).forEach(r => a.push(`<span class="tag warn">Rever</span> ${esc(r.nome)}: ajuda hoje ${f0(r.hoje)}, complemento até 1 SM ${f0(r.falta)}.`));
+  a.push(`<span class="tag warn">Base do piso</span> Medido sobre ${cfg.base === 'bruto' ? 'a entrada bruta' : 'o que fica para o pastor'}: complemento total ${f0(R.rows.reduce((x, r) => x + r.falta, 0))}/mês.`);
+  document.getElementById('alertas').innerHTML = a.map(x => `<li>${x}</li>`).join(''); }
+function inp(ch, f, v, cls) { return `<input class="v ${cls || ''}" data-ch="${esc(ch)}" data-f="${f}" value="${f === 'ini' ? v : br(v)}" aria-label="${f}">`; }
+function rSus() { document.querySelectorAll('#segBase button').forEach(b => b.setAttribute('aria-pressed', b.dataset.b === cfg.base));
+  const T = {m: 0, env: 0, falta: 0, hoje: 0, aj: 0, al: 0, ano: 0};
+  const h = '<tr><th>Congregação</th><th class="n">Entrada média</th><th class="n">%</th><th class="n">Envios à Regional</th><th class="n">Fica p/ pastor</th><th class="n">Complemento</th><th></th><th class="n">Ajuda hoje</th><th class="n">Ajuda no ano</th><th class="n">Aluguel</th><th class="n">Início</th><th class="n">Custo no ano</th></tr>';
+  const b = R.rows.map(r => { const env = r.dd + r.niv + r.betel, ano = (r.aj + r.al) * r.meses;
+    T.m += r.media; T.env += env; T.falta += r.falta; T.hoje += r.hoje; T.aj += r.aj; T.al += r.al; T.ano += ano;
+    const sit = r.nova ? `<span class="tag warn">${r.fonte === 'não cadastrada' ? 'Não cadastrada' : 'Obra nova'}</span>` : (r.falta > 0 ? '<span class="tag bad">Abaixo de 1 SM</span>' : '<span class="tag ok">OK</span>');
+    return `<tr><td>${esc(r.nome)}</td><td class="n">${r.media ? fmt(r.media) : '–'}</td><td class="n">${pc(r.pct)}</td><td class="n">${fmt(env)}</td><td class="n">${fmt(r.liq)}</td><td class="n">${r.falta ? fmt(r.falta) : '–'}</td><td>${sit}</td>
+      <td class="n">${inp(r.chave, 'hoje', r.hoje)}</td><td class="n">${inp(r.chave, 'aj', r.aj)}</td><td class="n">${inp(r.chave, 'al', r.al)}</td><td class="n">${inp(r.chave, 'ini', r.ini, 'm')}</td><td class="n"><b>${f0(ano)}</b></td></tr>`; }).join('');
+  const t = `<tr class="tot"><td>Total por mês</td><td class="n">${fmt(T.m)}</td><td></td><td class="n">${fmt(T.env)}</td><td></td><td class="n">${fmt(T.falta)}</td><td></td><td class="n">${fmt(T.hoje)}</td><td class="n">${fmt(T.aj)}</td><td class="n">${fmt(T.al)}</td><td></td><td class="n">${f0(T.ano)}</td></tr>`;
+  document.getElementById('tSus').innerHTML = h + b + t; }
+function rCong() { const T = [0, 0, 0, 0];
+  document.getElementById('tCong').innerHTML = '<tr><th>Congregação</th><th class="n">Média</th><th class="n">%</th><th class="n">Dízimo dos Dízimos</th><th class="n">Nivelação</th><th class="n">Betel</th><th class="n">Total por mês</th><th class="n">Total no ano</th></tr>' +
+    R.rows.filter(r => r.media).map(r => { const t = r.dd + r.niv + r.betel; T[0] += r.dd; T[1] += r.niv; T[2] += r.betel; T[3] += t;
+      return `<tr><td>${esc(r.nome)}</td><td class="n">${fmt(r.media)}</td><td class="n">${pc(r.pct)}</td><td class="n">${fmt(r.dd)}</td><td class="n">${fmt(r.niv)}</td><td class="n">${fmt(r.betel)}</td><td class="n">${fmt(t)}</td><td class="n">${f0(t * 12)}</td></tr>`; }).join('') +
+    `<tr class="tot"><td>Total</td><td></td><td></td><td class="n">${fmt(T[0])}</td><td class="n">${fmt(T[1])}</td><td class="n">${fmt(T[2])}</td><td class="n">${fmt(T[3])}</td><td class="n">${f0(T[3] * 12)}</td></tr>`; }
+function rOrc() { if (!R.lin.length) { document.getElementById('tOrc').innerHTML = '<tr><td class="mut">Nenhum orçamento importado. Use a aba Importar dados.</td></tr>'; return; }
+  let h = '<tr><th>Nº</th><th>Item</th><th class="n">Ano anterior</th><th class="n">Importado</th><th class="n">No ano</th><th class="n">Por mês</th></tr>', g = null, tp = null;
+  const sub = t => { const L = R.lin.filter(l => l.t === t); return [L.reduce((a, l) => a + l.fech, 0), L.reduce((a, l) => a + l.orc, 0), L.reduce((a, l) => a + l.v, 0)]; };
+  const tot = t => { const s = sub(t); return `<tr class="tot"><td></td><td>Total de ${t === 'e' ? 'entradas' : 'saídas'}</td><td class="n">${f0(s[0])}</td><td class="n">${f0(s[1])}</td><td class="n">${f0(s[2])}</td><td class="n">${f0(s[2] / 12)}</td></tr>`; };
+  R.lin.forEach(l => { if (l.t !== tp) { if (tp) h += tot(tp); tp = l.t; h += `<tr><td colspan="6"><b>${l.t === 'e' ? 'ENTRADAS' : 'SAÍDAS'}</b></td></tr>`; g = null; }
+    if (l.g !== g) { g = l.g; h += `<tr class="grp"><td colspan="6">${esc(g)}</td></tr>`; }
+    const cell = l.auto ? `<b>${f0(l.v)}</b> <span class="tag ok" title="${esc(AUTO_NOMES[l.auto] || '')}">calculado</span>` : `<input class="v" data-lin="${l.i}" value="${br(l.v)}" aria-label="${esc(l.item)}">`;
+    h += `<tr class="${l.auto ? 'auto' : ''}"><td>${esc(l.n)}</td><td>${esc(l.item)}</td><td class="n">${l.fech ? f0(l.fech) : '–'}</td><td class="n">${f0(l.orc)}</td><td class="n">${cell}</td><td class="n">${f0(l.v / 12)}</td></tr>`; });
+  h += tot(tp); document.getElementById('tOrc').innerHTML = h; }
+
+function status(s) { const el = document.getElementById('sync'); el.className = 'tag ' + ({ok: 'ok', salvando: 'warn', erro: 'bad'}[s]);
+  el.textContent = {ok: 'Salvo para todos os administradores', salvando: 'Salvando…', erro: 'Não foi possível salvar. Recarregue a página e tente de novo.'}[s]; }
+function salvar(body) { status('salvando');
+  fetch(URL_SALVAR, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': CSRF}, body: JSON.stringify({ano: ANO, ...body})})
+    .then(r => { if (!r.ok) throw 0; return r.json(); }).then(d => { cfg = d; status('ok'); safeRender(); }).catch(() => status('erro')); }
+let pend = false;
+function safeRender() { const a = document.activeElement; if (a && a.tagName === 'INPUT' && a.closest('.rg')) { pend = true; return; } render(); }
+document.addEventListener('focusout', () => { if (pend) { pend = false; setTimeout(safeRender, 0); } });
+document.querySelector('.rg').addEventListener('change', e => { const t = e.target;
+  if (t.dataset.ch) { let v = parse(t.value); if (t.dataset.f === 'ini') v = Math.min(12, Math.max(1, Math.round(v) || 1));
+    (cfg.cg[t.dataset.ch] = cfg.cg[t.dataset.ch] || {})[t.dataset.f] = v; render(); salvar({campo: 'cg', chave: t.dataset.ch, f: t.dataset.f, valor: v}); }
+  else if (t.dataset.lin) { const v = parse(t.value); cfg.lin[+t.dataset.lin].v = v; render(); salvar({campo: 'lin', chave: +t.dataset.lin, valor: v}); }
+  else if (t.id === 'saldoIni') { cfg.saldo_ini = parse(t.value); render(); salvar({campo: 'saldo_ini', valor: cfg.saldo_ini}); } });
+document.getElementById('segBase').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; cfg.base = b.dataset.b; render(); salvar({campo: 'base', valor: cfg.base}); });
+function abrir(t) { aba = t; document.querySelectorAll('#abas button').forEach(x => x.setAttribute('aria-pressed', x.dataset.t === t));
+  document.querySelectorAll('.rg section').forEach(s => s.classList.toggle('on', s.id === t)); try { localStorage.setItem('rg_aba', t); } catch (e) {} }
+document.getElementById('abas').addEventListener('click', e => { const b = e.target.closest('button'); if (b) abrir(b.dataset.t); });
+setInterval(() => { if (document.hidden) return; fetch(URL_DADOS).then(r => r.ok ? r.json() : null).then(d => { if (d && JSON.stringify(d) !== JSON.stringify(cfg)) { cfg = d; safeRender(); } }).catch(() => {}); }, 20000);
+render(); abrir(document.getElementById(aba) ? aba : 'resumo');
+}
+</script>
+{% endblock %}
